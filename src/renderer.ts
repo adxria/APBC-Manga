@@ -86,6 +86,7 @@ export class PageBox {
 
   constructor(private r: Renderer, readonly slice: Slice, dir: Dir, private quality: TileJob["quality"], meta: PageMeta | undefined) {
     this.el.className = "page loading";
+    this.el.dataset.key = `${slice.page}:${slice.part}`;
     this.el.setAttribute("role", "img");
     this.el.setAttribute("aria-label", `Page ${slice.page + 1}${meta ? ", " + meta.name : ""}`);
     this.region = sliceRegion(slice.part, dir);

@@ -22,11 +22,13 @@ const home = new Home({ open: (p) => void open(p), pickFile: () => void pick(fal
 const title = h("div", { class: "title" });
 const modes = (["single", "double", "auto", "strip"] as Mode[]).map((m) => iconButton(m, MODE_NAMES[m], () => setView({ mode: m })));
 const dirButton = h("button", { class: "ib", onclick: () => run("dir") });
+const sidebarButton = iconButton("sidebar", "", () => run("sidebar"));
 const prevCh = iconButton("prev", "", () => run("prevChapter")), nextCh = iconButton("next", "", () => run("nextChapter"));
 const topBar = h("header", { class: "top" },
   iconButton("back", "Library", () => run("library")), title,
   h("div", { class: "cluster" }, ...modes), dirButton,
   h("button", { class: "ib accent", onclick: () => run("ocr"), "aria-label": "Select and translate" }, icon("select"), h("span", {}, "Translate")),
+  sidebarButton,
   iconButton("settings", "Settings", () => run("settings")), iconButton("full", "Full screen", () => run("fullscreen")));
 const pageInput = h("input", { class: "page-input", inputMode: "numeric", "aria-label": "Page number" });
 const total = h("span", {});
@@ -272,7 +274,20 @@ onSettings((s) => {
   }
   quality = settings.look.quality;
   hintKey();
+  sidebarState();
+  if (s === "ocr" && translated && settings.ocr.show === "dock" && settings.ocr.dockWidth !== dockWidth) {
+    dockWidth = settings.ocr.dockWidth;
+    void showTranslation();
+  }
 });
+let dockWidth = settings.ocr.dockWidth;
+function sidebarState() {
+  const on = settings.ocr.show === "dock";
+  sidebarButton.setAttribute("aria-pressed", String(on));
+  const k = settings.keys.sidebar[0];
+  sidebarButton.title = (on ? "Translation: sidebar" : "Translation: next to selection") + (k ? ` (${comboLabel(k)})` : "");
+  sidebarButton.setAttribute("aria-label", sidebarButton.title);
+}
 let quality = settings.look.quality;
 let warmDark = settings.ocr.dark;
 function hintKey() {
@@ -301,8 +316,9 @@ async function translateArea(sel: Rect) {
     selector.settle();
     if (o.copy) void navigator.clipboard.writeText(text).catch(() => {});
     console.info(`OCR ${r.engine} ${r.ms} ms: ${text}`);
-    await api.translate({ text, from: o.from, to: o.to, mode: o.show, rect: sel, width: o.width, height: o.height, dark: o.dark });
-    translated = o.show !== "browser";
+    lastText = text;
+    lastRect = sel;
+    await showTranslation();
   } catch (e) {
     if (mine !== reading) return;
     selector.clear();
@@ -310,6 +326,14 @@ async function translateArea(sel: Rect) {
   }
 }
 let translated = false;
+let lastText = "";
+let lastRect: Rect = { x: 0, y: 0, w: 0, h: 0 };
+/** Show (or move) the last translation in the mode chosen now. */
+async function showTranslation() {
+  const o = settings.ocr;
+  await api.translate({ text: lastText, from: o.from, to: o.to, mode: o.show, rect: lastRect, width: o.show === "dock" ? o.dockWidth : o.width, height: o.height, dark: o.dark });
+  translated = o.show !== "browser";
+}
 function hideTranslation() {
   reading++;
   selector.clear();
@@ -328,7 +352,12 @@ async function fullscreen() {
 
 const FITS: Fit[] = ["page", "width", "height", "original"];
 const inReader: Partial<Record<Action, () => void>> = {
-  ocr: () => (selector.active ? selector.clear() : (hideTranslation(), selector.arm())),
+  ocr: () => (selector.active ? selector.clear() : selector.arm()),
+  sidebar: () => {
+    setSetting("ocr", "show", settings.ocr.show === "dock" ? "popup" : "dock");
+    toast(settings.ocr.show === "dock" ? "Translation in the sidebar" : "Translation next to the selection", undefined, 1400);
+    if (translated && lastText) void showTranslation().catch((e) => toast(message(e)));
+  },
   left: () => reader.side("left"), right: () => reader.side("right"),
   next: () => reader.turn(1), prev: () => reader.turn(-1),
   down: () => reader.scrollLines(1), up: () => reader.scrollLines(-1),
@@ -392,7 +421,6 @@ window.addEventListener("mouseup", (e) => e.button >= 3 && e.preventDefault());
 window.addEventListener("contextmenu", (e) => (e.target as HTMLElement).matches("input") || e.preventDefault());
 reader.el.addEventListener("pointerdown", (e) => {
   if (e.button !== 2 || !settings.ocr.rightDrag || !reader.book) return;
-  hideTranslation();
   selector.begin(e);
 });
 window.addEventListener("wheel", (e) => {
@@ -409,6 +437,8 @@ async function start() {
   app.classList.toggle("no-corner", !settings.look.pageNumber);
   quality = settings.look.quality;
   warmDark = settings.ocr.dark;
+  dockWidth = settings.ocr.dockWidth;
+  sidebarState();
   hintKey();
   home.recent();
   if (inTauri) {
@@ -419,6 +449,11 @@ async function start() {
     });
     await listen<string>("open-path", (e) => void open(e.payload));
     await listen("translator-closed", () => ((translated = false), selector.clear()));
+    await listen<string>("remote-key", (e) => {
+      if (e.payload === "Escape") return hideTranslation();
+      const a = findAction(settings.keys, e.payload);
+      if (a) run(a);
+    });
     await listen<[number, number]>("translator-size", (e) => {
       settings.ocr.width = e.payload[0];
       settings.ocr.height = e.payload[1];

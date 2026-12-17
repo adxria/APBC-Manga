@@ -49,7 +49,15 @@ pub struct Request {
 const SCRIPT: &str = r#"(() => {
   if (window.top !== window) return;
   addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.preventDefault(); location.href = "https://apbcmanga.invalid/"; }
+    if (e.key === "Escape") { e.preventDefault(); location.href = "https://apbcmanga.invalid/"; return; }
+    // Keys pressed here belong to the reader, unless the user is typing into the page.
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (/^(Control|Shift|Alt|Meta)/.test(e.code) || !e.code || e.code === "Tab" || e.ctrlKey || e.metaKey) return; // Ctrl+C etc. stay with the page
+    if ((e.code === "Space" || e.code === "Enter") && t && t.closest && t.closest("button, a, [role=button], [role=tab]")) return;
+    const combo = (e.ctrlKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.shiftKey ? "Shift+" : "") + e.code;
+    e.preventDefault();
+    location.href = "https://apbcmanga.invalid/key/" + encodeURIComponent(combo);
   }, true);
 
   // Dark theme, a very small cousin of Dark Reader. The window first asks the page for its own
@@ -166,7 +174,15 @@ fn window(app: &AppHandle, url: &str, dark: bool) -> Result<(WebviewWindow, bool
         .initialization_script(SCRIPT.replace("__APBC_DARK__", if dark { "1" } else { "0" }))
         .on_navigation(move |u| {
             if u.host_str() == Some(CLOSE) {
-                closed_by_user(&nav);
+                match u.path().strip_prefix("/key/") {
+                    Some(combo) => {
+                        if let Some(m) = nav.get_webview_window("main") {
+                            let _ = m.set_focus();
+                        }
+                        let _ = nav.emit_to("main", "remote-key", apbc_core::book::unpercent(combo));
+                    }
+                    None => closed_by_user(&nav),
+                }
                 return false;
             }
             true
@@ -243,8 +259,14 @@ pub async fn translate(app: AppHandle, r: Request) -> Result<(), String> {
     Ok(())
 }
 
-/// Show without keeping the focus: the keyboard must go on turning pages.
+/// Show without taking the focus: the keyboard must go on turning pages and selecting.
 fn show(app: &AppHandle, w: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+        unsafe { ShowWindow(h.0 as _, SW_SHOWNOACTIVATE) };
+        return;
+    }
     let _ = w.show();
     if let Some(m) = app.get_webview_window("main") {
         let _ = m.set_focus();

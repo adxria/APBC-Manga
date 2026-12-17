@@ -1,12 +1,12 @@
 // Keyboard and mouse-button shortcuts. Uses physical keys, so a Russian layout works the same.
 
 export type Action =
-  | "ocr" | "left" | "right" | "next" | "prev" | "down" | "up" | "stepDown" | "stepUp" | "first" | "last"
+  | "ocr" | "sidebar" | "left" | "right" | "next" | "prev" | "down" | "up" | "stepDown" | "stepUp" | "first" | "last"
   | "nextChapter" | "prevChapter" | "single" | "double" | "auto" | "strip" | "dir" | "shift" | "fit"
   | "zoomIn" | "zoomOut" | "zoomReset" | "goto" | "bars" | "fullscreen" | "settings" | "open" | "library";
 
 export const ACTION_NAMES: Record<Action, string> = {
-  ocr: "Select and translate", left: "Turn left", right: "Turn right", next: "Next page", prev: "Previous page",
+  ocr: "Select and translate", sidebar: "Translation: next to selection / sidebar", left: "Turn left", right: "Turn right", next: "Next page", prev: "Previous page",
   down: "Scroll down", up: "Scroll up", stepDown: "Down a screen, then next page", stepUp: "Up a screen, then previous page",
   first: "Go to start", last: "Go to end", nextChapter: "Next chapter", prevChapter: "Previous chapter",
   single: "Single page", double: "Spread", auto: "Auto: single or spread", strip: "Strip", dir: "Switch reading direction",
@@ -16,7 +16,7 @@ export const ACTION_NAMES: Record<Action, string> = {
 };
 
 export const DEFAULT_KEYS: Record<Action, string[]> = {
-  ocr: ["KeyE"], left: ["ArrowLeft", "KeyA"], right: ["ArrowRight", "KeyD"], next: ["PageDown"], prev: ["PageUp"],
+  ocr: ["KeyE"], sidebar: ["KeyT"], left: ["ArrowLeft", "KeyA"], right: ["ArrowRight", "KeyD"], next: ["PageDown"], prev: ["PageUp"],
   down: ["ArrowDown", "KeyS"], up: ["ArrowUp", "KeyW"], stepDown: ["Space"], stepUp: ["Shift+Space"],
   first: ["Home"], last: ["End"], nextChapter: ["BracketRight"], prevChapter: ["BracketLeft"],
   single: ["Digit1"], double: ["Digit2"], auto: ["Digit3"], strip: ["Digit4"], dir: ["KeyR"], shift: ["KeyX"], fit: ["KeyZ"],
