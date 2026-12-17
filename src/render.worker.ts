@@ -183,6 +183,8 @@ async function draw(b: ImageBitmap, j: TileJob): Promise<ImageBitmap> {
   // Scale and origin of the tile in source pixels.
   const kx = (j.fw * b.width) / j.W, ky = (j.fh * b.height) / j.H;
   const ox = j.fx * b.width + j.x * kx, oy = j.fy * b.height + j.y * ky;
+  // Far past the scan's own resolution a smooth filter only adds halos: show the pixels.
+  if (kx < 1 / 3 && ky < 1 / 3) return draw2d(b, ox, oy, kx, ky, j.w, j.h, true);
   if (j.quality === "sharp") {
     gl ??= Gpu.create();
     if (gl) {

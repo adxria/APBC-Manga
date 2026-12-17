@@ -144,8 +144,7 @@ export class Reader {
   scrollLines(d: 1 | -1) {
     const s = this.scroller;
     if (!s) return;
-    if (!this.isStrip && s.scrollHeight <= s.clientHeight + 1) return;
-    if (this.isStrip && !this.canScroll(s, d)) return this.on.edge(d);
+    if (!this.canScroll(s, d)) return this.isStrip ? this.on.edge(d) : undefined;
     this.glideBy(0, d * 140);
   }
   private scrollScreen(d: 1 | -1) {
@@ -158,7 +157,24 @@ export class Reader {
   }
   private canScroll(s: HTMLElement, d: number) {
     const y = this.glide.el === s ? this.glide.y : s.scrollTop;
-    return d > 0 ? y + s.clientHeight < s.scrollHeight - 2 : y > 2;
+    const l = this.limits(s);
+    return d > 0 ? y < l.y1 - 2 : y > l.y0 + 2;
+  }
+  /**
+   * How far keys and the wheel may scroll. A zoomed spread has free space around it for dragging;
+   * reading stops at the edges of the pages so that the next turn is not delayed by empty space.
+   */
+  private limits(s: HTMLElement) {
+    const maxX = s.scrollWidth - s.clientWidth, maxY = s.scrollHeight - s.clientHeight;
+    const st = this.isStrip ? undefined : [...this.stages.values()].find((x) => x.el === s);
+    if (!st) return { x0: 0, x1: maxX, y0: 0, y1: maxY };
+    const b = bounds(st.boxes);
+    const fit = (lo: number, len: number, view: number, max: number): [number, number] => {
+      const a = len <= view ? lo + len / 2 - view / 2 : lo, z = len <= view ? a : lo + len - view;
+      return [Math.min(Math.max(0, a), max), Math.min(Math.max(0, z), max)];
+    };
+    const [x0, x1] = fit(b.x, b.w, s.clientWidth, maxX), [y0, y1] = fit(b.y, b.h, s.clientHeight, maxY);
+    return { x0, x1, y0, y1 };
   }
 
   // ---------------------------------------------------------- smooth scrolling
@@ -168,8 +184,10 @@ export class Reader {
     if (!s) return;
     const g = this.glide;
     if (g.el !== s) Object.assign(g, { el: s, x: s.scrollLeft, y: s.scrollTop });
-    g.x = Math.min(Math.max(0, g.x + dx), s.scrollWidth - s.clientWidth);
-    g.y = Math.min(Math.max(0, g.y + dy), s.scrollHeight - s.clientHeight);
+    // Never jump: from outside the limits, only movement back towards them is clamped.
+    const l = this.limits(s), cx = s.scrollLeft, cy = s.scrollTop;
+    g.x = Math.min(Math.max(Math.min(l.x0, cx), g.x + dx), Math.max(l.x1, cx));
+    g.y = Math.min(Math.max(Math.min(l.y0, cy), g.y + dy), Math.max(l.y1, cy));
     if (settings.flip.anim === "none") {
       s.scrollTo({ left: g.x, top: g.y, behavior: "instant" });
       return this.stopGlide();
@@ -278,14 +296,17 @@ export class Reader {
     });
     const v = settings.view;
     const r = fitFrame(sizes, this.size, this.view.dir, { fit: this.view.fit, zoom: this.zoom, gap: v.gap, pad: v.pad, upscale: v.upscale, dpr: devicePixelRatio });
-    st.inner.style.width = r.content.w + "px";
-    st.inner.style.height = r.content.h + "px";
-    st.boxes.forEach((b, i) => b.place(r.boxes[i]));
+    // Zoomed in or out, the page can be dragged anywhere until its edge reaches the middle.
+    const mx = this.zoom === 1 ? 0 : Math.round(this.size.w / 2), my = this.zoom === 1 ? 0 : Math.round(this.size.h / 2);
+    st.inner.style.width = r.content.w + 2 * mx + "px";
+    st.inner.style.height = r.content.h + 2 * my + "px";
+    st.boxes.forEach((b, i) => b.place({ ...r.boxes[i], x: r.boxes[i].x + mx, y: r.boxes[i].y + my }));
   }
+  /** Show the corner where reading starts (or ends): top right in RTL, top left in LTR. */
   private startScroll(st: Stage, where: "start" | "end") {
-    const s = st.el;
-    const x = (this.view.dir === "rtl") === (where === "start") ? s.scrollWidth : 0;
-    s.scrollTo({ left: x, top: where === "start" ? 0 : s.scrollHeight, behavior: "instant" });
+    const l = this.limits(st.el);
+    const right = (this.view.dir === "rtl") === (where === "start");
+    st.el.scrollTo({ left: right ? l.x1 : l.x0, top: where === "start" ? l.y0 : l.y1, behavior: "instant" });
   }
   private paintStage(st: Stage, prio: number) {
     const m = 300, s = st.el;
@@ -380,11 +401,15 @@ export class Reader {
     const first = !s.rects.length, anchor = first ? { page: this.at.page, f: 0 } : this.stripAnchor();
     const v = settings.view;
     const r = layoutStrip(this.pages, { w: s.el.clientWidth, h: this.size.h }, { percent: v.stripPercent, maxPx: 0, gap: v.stripGap, upscale: v.upscale, dpr: devicePixelRatio });
+    // Keep the same column in the middle when a zoomed strip changes width.
+    const cx = (s.el.scrollLeft + s.el.clientWidth / 2) / Math.max(1, s.inner.offsetWidth);
     s.rects = r.boxes;
     s.inner.style.height = r.height + "px";
+    s.inner.style.width = r.width + "px";
     for (const [i, b] of s.boxes) b.place(r.boxes[i]);
     this.restoring = true;
     s.el.scrollTop = this.yOf(anchor);
+    s.el.scrollLeft = cx * r.width - s.el.clientWidth / 2;
     this.restoring = false;
     this.stripScrolled();
   }
@@ -437,7 +462,17 @@ export class Reader {
   zoomBy(k: number, at?: { x: number; y: number }) {
     const st = this.stages.get(this.frame);
     if (this.isStrip || !st) return;
-    this.setZoom(Math.min(8, Math.max(0.25, this.zoom * k)), at);
+    this.setZoom(Math.min(this.maxZoom(st), Math.max(0.1, this.zoom * k)), at);
+  }
+  /**
+   * No fixed limit: up to 32 screen pixels for one pixel of the scan, which is far past any
+   * detail the page has, and at least 8×.
+   */
+  maxZoom(st = this.stages.get(this.frame)): number {
+    const b = st?.boxes[0];
+    const p = b && this.pages[b.slice.page];
+    if (!b || !p?.h || !b.rect.h) return 8;
+    return Math.max(8, (32 * p.h * this.zoom) / (b.rect.h * devicePixelRatio));
   }
   setZoom(z: number, at?: { x: number; y: number }) {
     const st = this.stages.get(this.frame);
@@ -473,7 +508,7 @@ export class Reader {
       if (free) {
         scrolledAt = now;
         sum = 0;
-        if (f.wheelSpeed !== 1) {
+        if (f.wheelSpeed !== 1 || !this.isStrip) {
           e.preventDefault();
           this.glideBy(0, dy * f.wheelSpeed);
         } else this.stopGlide();
@@ -550,4 +585,10 @@ function filterCss() {
     l.grayscale && "grayscale(1)", l.invert && "invert(1)", l.sepia > 0 && `sepia(${l.sepia / 100})`,
     l.brightness !== 100 && `brightness(${l.brightness / 100})`, l.contrast !== 100 && `contrast(${l.contrast / 100})`,
   ].filter(Boolean).join(" ") || "none";
+}
+
+function bounds(boxes: PageBox[]): Rect {
+  const x = Math.min(...boxes.map((b) => b.rect.x)), y = Math.min(...boxes.map((b) => b.rect.y));
+  const r = Math.max(...boxes.map((b) => b.rect.x + b.rect.w)), btm = Math.max(...boxes.map((b) => b.rect.y + b.rect.h));
+  return { x, y, w: r - x, h: btm - y };
 }

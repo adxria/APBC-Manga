@@ -27,6 +27,8 @@ export interface TranslateRequest {
   /** Selection in CSS pixels of the reader window. */
   rect: { x: number; y: number; w: number; h: number };
   width: number; height: number; dark: boolean;
+  /** Sidebar area in CSS pixels of the window. */
+  area?: { x: number; y: number; w: number; h: number };
 }
 
 export const api = {
@@ -56,6 +58,7 @@ export const api = {
   translate: (r: TranslateRequest) => call<void>("translate", { r }),
   translatorWarm: (from: string, to: string, dark: boolean) => call<void>("translator_warm", { from, to, dark }),
   translatorHide: () => call<void>("translator_hide"),
+  translatorArea: (area: { x: number; y: number; w: number; h: number }) => call<void>("translator_area", { area }),
 };
 
 export const coverUrl = (path: string) => `${mangaBase}cover/${encodeURIComponent(path)}`;

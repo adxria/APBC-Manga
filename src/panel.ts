@@ -62,7 +62,7 @@ export class Panel {
       ),
       strip
         ? group("Strip",
-            slider("Strip width", s.stripPercent, 15, 100, 1, "%", (x) => set("view", "stripPercent", x)),
+            slider("Strip width", s.stripPercent, 15, 300, 1, "%", (x) => set("view", "stripPercent", x)),
             slider("Gap", s.stripGap, 0, 80, 1, "px", (x) => set("view", "stripGap", x)),
           )
         : group("Spread",
@@ -133,9 +133,9 @@ export class Panel {
         toggle("Select with the right mouse button", o.rightDrag, (x) => set("ocr", "rightDrag", x), "Hold the right button and draw around the text, no key needed."),
       ),
       group("Translation window",
-        choice("Open in", { popup: "Next to selection", dock: "Docked", browser: "In browser" }, o.show, (x) => (set("ocr", "show", x), this.render())),
-        o.show !== "browser" && toggle("Hide when I turn the page", o.autoHide, (x) => set("ocr", "autoHide", x)),
-        o.show === "dock" && slider("Sidebar width", o.dockWidth, 280, 800, 10, "px", (x) => set("ocr", "dockWidth", x)),
+        choice("Open in", { dock: "Sidebar", popup: "Window", browser: "Browser" }, o.show, (x) => (set("ocr", "show", x), this.render()), "T switches between the sidebar and the window. The window opens next to the first selection and then stays where you put it."),
+        o.show === "popup" && toggle("Hide when I turn the page", o.autoHide, (x) => set("ocr", "autoHide", x)),
+        o.show === "dock" && choice("Sidebar side", { left: "Left", right: "Right" }, o.dockSide, (x) => (set("ocr", "dockSide", x), this.render()), "Drag the sidebar's edge to change its width."),
         o.show !== "browser" && toggle("Dark theme", o.dark, (x) => set("ocr", "dark", x), "Google's own dark theme when the page has one, otherwise a light inverting filter."),
         select("From", LANGS, o.from, (x) => set("ocr", "from", x)),
         select("To", LANGS.filter((l) => l[0] !== "auto"), o.to, (x) => set("ocr", "to", x)),

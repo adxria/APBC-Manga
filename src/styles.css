@@ -33,7 +33,7 @@ h1, h2, h3, p { margin: 0; }
 
 /* ---------------------------------------------------------- reading */
 .reading { flex: 1; position: relative; min-width: 0; background: var(--bg); overflow: hidden; }
-.reader { position: absolute; inset: 0 var(--dock, 0px) 0 0; overflow: hidden; contain: strict; }
+.reader { position: absolute; inset: 0 var(--dock-r, 0px) 0 var(--dock-l, 0px); overflow: hidden; contain: strict; }
 .reader:focus-visible { outline: none; }
 .idle .reader { cursor: none; }
 .panning, .panning * { cursor: grabbing !important; }
@@ -58,7 +58,7 @@ h1, h2, h3, p { margin: 0; }
 /* ---------------------------------------------------------- bars */
 .top, .bottom { position: absolute; left: 0; right: 0; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 0 8px; height: var(--top-h); background: #1c1e21f2; transition: transform .16s ease-out, visibility .16s; visibility: hidden; }
 .top { top: 0; transform: translateY(-100%); border-bottom: 1px solid #0006; }
-.bottom { bottom: 0; transform: translateY(100%); border-top: 1px solid #0006; gap: 8px; }
+.bottom { bottom: 0; left: var(--dock-l, 0px); right: var(--dock-r, 0px); transform: translateY(100%); border-top: 1px solid #0006; gap: 8px; }
 .bars .top, .bars .bottom, .near-top .top, .near-bottom .bottom, .top:focus-within, .bottom:focus-within { transform: none; visibility: visible; }
 /* Nothing may cover the page while an area is being chosen. */
 .reading:has(.sel.armed) :is(.top, .bottom) { visibility: hidden; transition: none; }
@@ -73,7 +73,10 @@ h1, h2, h3, p { margin: 0; }
 .page-input:hover, .page-input:focus { border-color: var(--line); background: var(--ink); }
 .bottom.rtl { flex-direction: row-reverse; }
 .bottom.rtl > .ib { scale: -1 1; }
-.corner { position: absolute; right: calc(var(--dock, 0px) + 10px); bottom: 8px; z-index: 2; padding: 1px 8px; border-radius: 5px; font-size: 12px; font-variant-numeric: tabular-nums; background: #17181ba6; color: #ebe8e1cc; pointer-events: none; }
+.corner { position: absolute; right: calc(var(--dock-r, 0px) + 10px); bottom: 8px; z-index: 2; padding: 1px 8px; border-radius: 5px; font-size: 12px; font-variant-numeric: tabular-nums; background: #17181ba6; color: #ebe8e1cc; pointer-events: none; }
+.zoom-chip { position: absolute; right: calc(var(--dock-r, 0px) + 10px); bottom: 34px; z-index: 6; padding: 5px 11px; border-radius: 7px; font-size: 12.5px; font-variant-numeric: tabular-nums; background: #2c2f34f0; border: 1px solid var(--line); color: var(--text); box-shadow: 0 4px 14px #0006; }
+.zoom-chip:hover { border-color: var(--blue); color: var(--blue); }
+.bars .zoom-chip, .near-bottom .zoom-chip { bottom: calc(var(--top-h) + 10px); }
 .no-corner .corner, .bars .corner, .near-bottom .corner { display: none; }
 
 input[type="range"] { appearance: none; flex: 1; min-width: 60px; height: 22px; margin: 0; background: none; cursor: pointer; --at: 50%; }
@@ -83,8 +86,18 @@ input[type="range"]::-webkit-slider-runnable-track { height: 3px; border-radius:
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5.5px; border-radius: 50%; background: var(--text); }
 input[type="range"]:hover::-webkit-slider-thumb { background: var(--blue); }
 
+/* ---------------------------------------------------------- sidebar: the Google page is laid over .dock-body */
+.dock { position: absolute; top: 0; bottom: 0; left: 0; z-index: 3; display: flex; flex-direction: column; background: var(--sheet); border-right: 1px solid #0008; }
+.dock.right { left: auto; right: 0; border-right: 0; border-left: 1px solid #0008; }
+.dock header { display: flex; align-items: center; gap: 2px; height: var(--top-h); padding: 0 6px 0 14px; flex: none; border-bottom: 1px solid var(--line); }
+.dock-title { flex: 1; font-weight: 600; }
+.dock-body { flex: 1; display: grid; place-items: center; min-height: 0; }
+.dock-grip { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; z-index: 1; }
+.dock.right .dock-grip { right: auto; left: -4px; }
+.dock-grip:hover, .dock.resizing .dock-grip { background: linear-gradient(to right, transparent 3px, var(--blue) 3px, var(--blue) 5px, transparent 5px); }
+
 /* ---------------------------------------------------------- selection */
-.sel { position: absolute; inset: 0 var(--dock, 0px) 0 0; z-index: 4; pointer-events: none; overflow: hidden; }
+.sel { position: absolute; inset: 0 var(--dock-r, 0px) 0 var(--dock-l, 0px); z-index: 4; pointer-events: none; overflow: hidden; }
 .sel.armed { pointer-events: auto; cursor: crosshair; box-shadow: inset 0 0 0 2px var(--blue); }
 .sel-box { position: absolute; border: 2px solid #2d8fd0; background: #8fc7ee26; }
 .sel.armed .sel-box { box-shadow: 0 0 0 200vmax #17181b59; background: none; }

@@ -18,15 +18,17 @@ speech bubble, and the text is recognized and opened in Google Translate right n
   device pixels, which avoids the blur and screentone moiré of ordinary browser scaling.
 - Neighbouring pages are decoded in advance, so turning a page is instant. Large archives
   are read page by page and never fully unpacked into memory.
-- Fit to page, width, height or 1:1, Ctrl+wheel zoom around the cursor, drag to pan.
+- Fit to page, width, height or 1:1. Ctrl+wheel zooms around the cursor with no fixed limit
+  (up to 32 screen pixels per scan pixel); a zoomed page can be dragged anywhere, and one
+  click on the zoom badge (or `0`) brings back the whole page.
 - Remembers the position in every book and the view settings for every series, and moves
   on to the next chapter in the same folder.
 - Background colour, brightness, contrast, warm tone, grayscale and invert.
 
 **Translation**
-- `E` (or holding the right mouse button) to select an area of the page. The next selection
-  can be made right away: the open translation is simply replaced. The outline stays on its
-  page through scrolling and zooming.
+- `E` or a right click to start a selection, or drag with the right button to select at once.
+  The next selection can be made right away: the open translation is simply replaced. The
+  outline stays on its page through scrolling and zooming.
 - Built-in OCR: PP-OCR models (about 10 MB) inside the executable, running on the CPU
   through [rten](https://github.com/robertknight/rten). Works offline, typically 0.1 to 0.4 s
   per selection.
@@ -35,9 +37,11 @@ speech bubble, and the text is recognized and opened in Google Translate right n
   It runs in a helper process, and the built-in engine takes over if it fails.
 - Lines of a bubble are joined into sentences, bubbles are ordered in reading direction,
   and all-caps lettering is converted to normal case, which Google translates noticeably better.
-- The ordinary Google Translate page in a small window next to the selection, as a sidebar
-  (`T` switches between the two), or in the default browser. No API keys, no accounts.
-  The window never takes the keyboard away from the reader.
+- The ordinary Google Translate page in a sidebar built into the reader window (left or right,
+  drag its edge to resize), in a separate window that opens next to the first selection and
+  then stays wherever you put it, or in the default browser. `T` moves it between the
+  sidebar and the window. No API keys, no accounts. It never takes the keyboard away from
+  the reader.
 - Optional dark theme for the translation window: Google's own dark scheme when the page
   provides one, otherwise a lightweight inverting filter in the spirit of Dark Reader.
 
@@ -47,8 +51,8 @@ Every key and mouse button can be reassigned in Settings → Keys.
 
 | Action | Key |
 |---|---|
-| Select and translate | `E`, or drag with the right mouse button |
-| Translation next to selection / sidebar | `T` |
+| Select and translate | `E` or right click, then drag; or drag with the right button |
+| Translation in the sidebar / in a window | `T` |
 | Turn pages | `←` `→`, `A` `D`, `Page Up` `Page Down`, mouse wheel, click on the page edges |
 | Down a screen, then next page | `Space` (`Shift+Space` back) |
 | Single / Spread / Auto / Strip | `1` `2` `3` `4` |
@@ -108,7 +112,7 @@ cargo run --release -p apbc-core --example devserver -- dist 5180 path/to/chapte
 | `src/` | UI in plain TypeScript, no framework. `reader.ts` reading modes, `layout.ts` page maths, `render.worker.ts` GPU scaling, `ocrtext.ts` turning OCR fragments into sentences, `panel.ts` settings |
 | `core/` | Rust core with no UI: `book.rs` archives and folders, `shelf.rs` folder browsing, `ocr/builtin.rs` built-in OCR, `ocr/screenai.rs` Screen AI helper process |
 | `core/models/` | ONNX models for the built-in OCR |
-| `src-tauri/` | The Tauri app: commands, the `manga://` page protocol, and the translation window (`translator.rs`) |
+| `src-tauri/` | The Tauri app: commands, the `manga://` page protocol, and the translation sidebar and window (`translator.rs`; the sidebar frame is `src/dock.ts`) |
 | `vendor/unrar_sys/` | UnRAR bindings with a small cross-compilation patch |
 | `tests/` | Node tests for the pure TypeScript modules |
 

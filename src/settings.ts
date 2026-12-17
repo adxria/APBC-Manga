@@ -21,7 +21,7 @@ export interface Settings {
   };
   ocr: {
     engine: "auto" | "builtin" | "screenai"; rightDrag: boolean; fixCaps: boolean; joinLines: boolean; copy: boolean;
-    show: "popup" | "dock" | "browser"; from: string; to: string; autoHide: boolean; dark: boolean; width: number; height: number; dockWidth: number;
+    show: "popup" | "dock" | "browser"; from: string; to: string; autoHide: boolean; dark: boolean; width: number; height: number; dockWidth: number; dockSide: "left" | "right";
   };
   keys: Record<Action, string[]>;
 }
@@ -30,7 +30,7 @@ export const DEFAULTS: Settings = {
   view: { mode: "auto", dir: "rtl", fit: "page", coverAlone: true, splitWide: false, gap: 0, pad: 0, upscale: true, stripPercent: 55, stripGap: 0, autoStrip: true },
   look: { bg: "#17181b", quality: "sharp", brightness: 100, contrast: 100, sepia: 0, invert: false, grayscale: false, pageNumber: true },
   flip: { anim: "slide", ms: 160, zones: "sides", wheel: "scroll", wheelSpeed: 1, step: 85, autoChapter: true, ahead: 3, startAtEnd: false },
-  ocr: { engine: "auto", rightDrag: true, fixCaps: true, joinLines: true, copy: false, show: "popup", from: "en", to: "ru", autoHide: true, dark: true, width: 460, height: 400, dockWidth: 400 },
+  ocr: { engine: "auto", rightDrag: true, fixCaps: true, joinLines: true, copy: false, show: "popup", from: "en", to: "ru", autoHide: true, dark: true, width: 460, height: 400, dockWidth: 400, dockSide: "left" },
   keys: DEFAULT_KEYS,
 };
 

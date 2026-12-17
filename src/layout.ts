@@ -89,7 +89,7 @@ export function fitFrame(sizes: readonly Size[], view: Size, dir: Dir, o: FitOpt
 export interface StripOpts { percent: number; maxPx: number; gap: number; upscale: boolean; dpr: number }
 
 /** Long vertical strip. Unknown sizes borrow the proportions of the known ones. */
-export function layoutStrip(pages: readonly Size[], view: Size, o: StripOpts): { boxes: Rect[]; height: number } {
+export function layoutStrip(pages: readonly Size[], view: Size, o: StripOpts): { boxes: Rect[]; height: number; width: number } {
   const snap = (v: number) => Math.round(v * o.dpr) / o.dpr;
   const known = pages.find((p) => p.w > 0) ?? { w: 2, h: 3 };
   let y = 0;
@@ -99,11 +99,11 @@ export function layoutStrip(pages: readonly Size[], view: Size, o: StripOpts): {
     if (!o.upscale) w = Math.min(w, s.w / o.dpr);
     w = snap(Math.max(40, w));
     const h = Math.max(1 / o.dpr, snap((w * s.h) / s.w));
-    const b = { x: snap((view.w - w) / 2), y, w, h };
+    const b = { x: snap(Math.max(0, (view.w - w) / 2)), y, w, h };
     y = snap(y + h + o.gap);
     return b;
   });
-  return { boxes, height: Math.max(0, y - o.gap) };
+  return { boxes, height: Math.max(0, y - o.gap), width: Math.max(view.w, ...boxes.map((b) => b.w)) };
 }
 
 /** First box whose bottom is below `y`. */

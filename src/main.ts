@@ -1,4 +1,5 @@
 import { api, inTauri, mangaBase, type BookInfo, type Entry } from "./backend.ts";
+import { Dock } from "./dock.ts";
 import { Home, makeCover } from "./home.ts";
 import { comboLabel, comboOf, findAction, mouseCombo, type Action } from "./keys.ts";
 import { looksLikeStrip, type Fit, type Rect } from "./layout.ts";
@@ -35,7 +36,13 @@ const total = h("span", {});
 const range = h("input", { type: "range", min: "0", step: "1", "aria-label": "Page" });
 const bottomBar = h("footer", { class: "bottom" }, prevCh, h("div", { class: "page-no" }, pageInput, total), range, nextCh);
 const corner = h("div", { class: "corner", "aria-hidden": "true" });
-const readerView = h("section", { class: "reading", hidden: true }, reader.el, selector.el, corner, topBar, bottomBar);
+const zoomChip = h("button", { class: "zoom-chip", hidden: true, onclick: () => (reader.setZoom(1), reader.el.focus()) });
+const readerView = h("section", { class: "reading", hidden: true }, reader.el, selector.el, corner, zoomChip, topBar, bottomBar);
+const dock = new Dock(readerView, {
+  popOut: () => switchView("popup"),
+  close: () => hideTranslation(),
+});
+readerView.append(dock.el);
 app.append(home.el, readerView, panel.el);
 
 // ------------------------------------------------------------ opening
@@ -180,7 +187,11 @@ function moved() {
   range.style.setProperty("--at", `${n > 1 ? (reader.page / (n - 1)) * 100 : 100}%`);
   if (document.activeElement !== pageInput) pageInput.value = reader.label;
   total.textContent = ` / ${n}`;
-  corner.textContent = `${reader.label} / ${n}` + (reader.zoom !== 1 && !reader.isStrip ? `  ·  ${Math.round(reader.zoom * 100)}%` : "");
+  corner.textContent = `${reader.label} / ${n}`;
+  const zoomed = reader.zoom !== 1 && !reader.isStrip;
+  zoomChip.hidden = !zoomed;
+  if (zoomed) zoomChip.textContent = `${Math.round(reader.zoom * 100)}%  ·  Reset`;
+  zoomChip.title = "Back to the whole page" + (settings.keys.zoomReset[0] ? ` (${comboLabel(settings.keys.zoomReset[0])})` : "");
   modes.forEach((m, i) => m.setAttribute("aria-pressed", String(reader.view.mode === (["single", "double", "auto", "strip"] as Mode[])[i])));
   const rtl = reader.view.dir === "rtl";
   dirButton.replaceChildren(icon(rtl ? "rtl" : "ltr"));
@@ -275,17 +286,13 @@ onSettings((s) => {
   quality = settings.look.quality;
   hintKey();
   sidebarState();
-  if (s === "ocr" && translated && settings.ocr.show === "dock" && settings.ocr.dockWidth !== dockWidth) {
-    dockWidth = settings.ocr.dockWidth;
-    void showTranslation();
-  }
+  if (s === "ocr") dock.layout();
 });
-let dockWidth = settings.ocr.dockWidth;
 function sidebarState() {
   const on = settings.ocr.show === "dock";
   sidebarButton.setAttribute("aria-pressed", String(on));
   const k = settings.keys.sidebar[0];
-  sidebarButton.title = (on ? "Translation: sidebar" : "Translation: next to selection") + (k ? ` (${comboLabel(k)})` : "");
+  sidebarButton.title = (on ? "Translation in the sidebar" : "Translation in a window") + (k ? ` (${comboLabel(k)} switches)` : "");
   sidebarButton.setAttribute("aria-label", sidebarButton.title);
 }
 let quality = settings.look.quality;
@@ -331,13 +338,23 @@ let lastRect: Rect = { x: 0, y: 0, w: 0, h: 0 };
 /** Show (or move) the last translation in the mode chosen now. */
 async function showTranslation() {
   const o = settings.ocr;
-  await api.translate({ text: lastText, from: o.from, to: o.to, mode: o.show, rect: lastRect, width: o.show === "dock" ? o.dockWidth : o.width, height: o.height, dark: o.dark });
+  if (o.show === "dock") {
+    dock.show();
+    await new Promise((r) => requestAnimationFrame(r)); // let the frame take its place first
+  } else dock.hide();
+  await api.translate({ text: lastText, from: o.from, to: o.to, mode: o.show, rect: lastRect, width: o.width, height: o.height, dark: o.dark, area: o.show === "dock" ? dock.area() : undefined });
   translated = o.show !== "browser";
+}
+/** Sidebar or window: switch and move the open translation there. */
+function switchView(to: "dock" | "popup") {
+  setSetting("ocr", "show", to);
+  if (translated && lastText) void showTranslation().catch((e) => toast(message(e)));
 }
 function hideTranslation() {
   reading++;
   selector.clear();
-  if (translated) void api.translatorHide();
+  if (translated || dock.open) void api.translatorHide();
+  dock.hide();
   translated = false;
 }
 
@@ -354,9 +371,8 @@ const FITS: Fit[] = ["page", "width", "height", "original"];
 const inReader: Partial<Record<Action, () => void>> = {
   ocr: () => (selector.active ? selector.clear() : selector.arm()),
   sidebar: () => {
-    setSetting("ocr", "show", settings.ocr.show === "dock" ? "popup" : "dock");
-    toast(settings.ocr.show === "dock" ? "Translation in the sidebar" : "Translation next to the selection", undefined, 1400);
-    if (translated && lastText) void showTranslation().catch((e) => toast(message(e)));
+    switchView(settings.ocr.show === "dock" ? "popup" : "dock");
+    if (!translated) toast(settings.ocr.show === "dock" ? "Translations will open in the sidebar" : "Translations will open in a window", undefined, 1600);
   },
   left: () => reader.side("left"), right: () => reader.side("right"),
   next: () => reader.turn(1), prev: () => reader.turn(-1),
@@ -385,7 +401,7 @@ const anywhere: Partial<Record<Action, () => void>> = {
 };
 function zoom(k: number, at?: { x: number; y: number }) {
   if (!reader.isStrip) return reader.zoomBy(k, at);
-  setSetting("view", "stripPercent", Math.round(Math.min(100, Math.max(15, settings.view.stripPercent * k))));
+  setSetting("view", "stripPercent", Math.round(Math.min(400, Math.max(15, settings.view.stripPercent * k))));
 }
 function run(a: Action) {
   (anywhere[a] ?? (reader.book ? inReader[a] : undefined))?.();
@@ -437,7 +453,6 @@ async function start() {
   app.classList.toggle("no-corner", !settings.look.pageNumber);
   quality = settings.look.quality;
   warmDark = settings.ocr.dark;
-  dockWidth = settings.ocr.dockWidth;
   sidebarState();
   hintKey();
   home.recent();
@@ -448,7 +463,12 @@ async function start() {
       if (p.type === "drop" && p.paths[0]) void open(p.paths[0]);
     });
     await listen<string>("open-path", (e) => void open(e.payload));
-    await listen("translator-closed", () => ((translated = false), selector.clear()));
+    await listen("translator-closed", () => {
+      translated = false;
+      dock.hide();
+      selector.clear();
+    });
+    await listen("translator-dock", () => switchView("dock"));
     await listen<string>("remote-key", (e) => {
       if (e.payload === "Escape") return hideTranslation();
       const a = findAction(settings.keys, e.payload);
@@ -459,7 +479,6 @@ async function start() {
       settings.ocr.height = e.payload[1];
       void flushSettings();
     });
-    await listen<number>("dock", (e) => readerView.style.setProperty("--dock", e.payload + "px"));
     const w = getCurrentWindow();
     await w.onCloseRequested(async () => {
       await Promise.race([Promise.all([flushHistory(), flushSettings()]), new Promise((r) => setTimeout(r, 1500))]);

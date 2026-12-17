@@ -255,7 +255,7 @@ fn main() {
                     use tauri_plugin_window_state::StateFlags as F;
                     F::SIZE | F::POSITION | F::MAXIMIZED
                 })
-                .with_denylist(&[translator::LABEL])
+                .with_denylist(&[translator::POPUP])
                 .build(),
         )
         .register_asynchronous_uri_scheme_protocol("manga", |ctx, rq, respond| {
@@ -306,16 +306,16 @@ fn main() {
                 st.lib.clear();
                 w.app_handle().exit(0);
             }
-            (translator::LABEL, WindowEvent::CloseRequested { api, .. }) => {
+            (translator::POPUP, WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
                 translator::closed_by_user(w.app_handle());
             }
-            (translator::LABEL, WindowEvent::Resized(_)) => translator::resized(w.app_handle()),
+            (translator::POPUP, WindowEvent::Resized(s)) => translator::resized(w.app_handle(), *s),
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             startup_path, inspect, open_book, close_book, book_sizes, read_range, list_dir, siblings, load_state, save_state, save_cover,
-            ocr, ocr_status, ocr_warm, screenai_download, translator::translate, translator::translator_warm, translator::translator_hide
+            ocr, ocr_status, ocr_warm, screenai_download, translator::translate, translator::translator_warm, translator::translator_hide, translator::translator_area
         ])
         .run(tauri::generate_context!());
     if let Err(e) = app {

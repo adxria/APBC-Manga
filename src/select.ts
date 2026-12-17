@@ -31,6 +31,7 @@ export class Selector {
   begin(e: PointerEvent) {
     if (!this.active) this.arm();
     e.preventDefault();
+    const button = e.button;
     this.from = { x: e.clientX, y: e.clientY };
     this.el.setPointerCapture(e.pointerId);
     const move = (m: PointerEvent) => this.draw(this.rectTo(m));
@@ -41,6 +42,8 @@ export class Selector {
       if (!this.from) return; // cancelled with Esc
       const r = this.rectTo(u);
       this.from = undefined;
+      // A right click without dragging works like the key: the next left drag selects.
+      if (u.type === "pointerup" && button === 2 && r.w < 8 && r.h < 8) return this.arm();
       if (u.type !== "pointerup" || r.w < 8 || r.h < 8) return this.clear();
       this.active = false;
       this.el.className = "sel busy";

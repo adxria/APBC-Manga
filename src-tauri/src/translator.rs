@@ -1,32 +1,42 @@
-//! The Google Translate window: the ordinary public page, kept loaded and hidden between uses,
-//! so a new phrase appears without reloading anything. No API and no keys.
+//! Google Translate next to the reader: the ordinary public page, kept loaded between uses so a
+//! new phrase appears without reloading anything. No API and no keys.
+//!
+//! Two places for it:
+//! * the sidebar, a webview inside the reader window (`DOCK`); the UI draws its frame and tells
+//!   us the area to fill;
+//! * a floating window (`POPUP`) that the user can move and resize freely. It is placed next to
+//!   the first selection only; after that it stays wherever the user puts it.
+//!
+//! Neither ever takes the keyboard from the reader: keys pressed there are passed back.
 use serde::Deserialize;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
 use tauri::{
-    utils::config::Color, Theme, webview::NewWindowResponse, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    utils::config::Color, webview::NewWindowResponse, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize,
+    Theme, Url, Webview, WebviewBuilder, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
-pub const LABEL: &str = "translator";
-/// The page "navigates" here when Esc is pressed inside it; we cancel that and hide the window.
-const CLOSE: &str = "apbcmanga.invalid";
+pub const POPUP: &str = "translator";
+pub const DOCK: &str = "translator-dock";
+/// Pages "navigate" here to talk to us; the navigation is always cancelled.
+const SIGNAL: &str = "apbcmanga.invalid";
 
 #[derive(Default)]
 pub struct Translator {
-    /// Held while the window is being created: the warm-up and the first request may race.
+    /// Held while a webview is being created: the warm-up and the first request may race.
     create: Mutex<()>,
-    dock: AtomicBool,
-    /// Theme the window was last given.
+    /// Theme last given to the pages.
     dark: Mutex<Option<bool>>,
+    /// The floating window has been placed once: from then on only the user moves it.
+    placed: AtomicBool,
+    /// Where we last put the floating window ourselves, to tell our moves from the user's.
+    ours: Mutex<(Option<PhysicalPosition<i32>>, Option<PhysicalSize<u32>>)>,
     main_at: Mutex<Option<PhysicalPosition<i32>>>,
-    /// Our own resizing must not be taken for the user's.
-    quiet: Mutex<Option<PhysicalSize<u32>>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, Copy)]
 pub struct Rect {
     x: f64,
     y: f64,
@@ -39,9 +49,13 @@ pub struct Request {
     from: String,
     to: String,
     mode: String,
+    /// The selection, in CSS pixels of the reader window.
     rect: Rect,
+    /// Size of the floating window the first time it opens.
     width: f64,
     height: f64,
+    /// Sidebar area, in CSS pixels of the reader window.
+    area: Option<Rect>,
     dark: bool,
 }
 
@@ -102,6 +116,23 @@ const SCRIPT: &str = r#"(() => {
   for (const t of [300, 1000, 2500]) setTimeout(theme, t);
 
   if (location.host !== "translate.google.com") return;
+
+  // In the floating window: a button that puts the translation back into the sidebar.
+  if ("__APBC_KIND__" === "popup") {
+    const add = () => {
+      if (!document.body || document.getElementById("apbc-dock")) return;
+      const b = document.createElement("button");
+      b.id = "apbc-dock";
+      b.textContent = "⇤ Sidebar";
+      b.title = "Move the translation into the sidebar (T)";
+      b.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:2147483647;font:12px/1 system-ui,sans-serif;" +
+        "padding:6px 9px;border-radius:6px;border:1px solid #8886;background:#fff;color:#1a73e8;cursor:pointer;opacity:.85";
+      b.onclick = () => (location.href = "https://apbcmanga.invalid/dock");
+      document.body.append(b);
+    };
+    document.addEventListener("DOMContentLoaded", add);
+    setTimeout(add, 1500);
+  }
   // Leave only the languages, the text and the translation.
   try {
     const css = new CSSStyleSheet();
@@ -138,6 +169,10 @@ const SCRIPT: &str = r#"(() => {
   };
 })()"#;
 
+fn script(dark: bool, kind: &str) -> String {
+    SCRIPT.replace("__APBC_DARK__", if dark { "1" } else { "0" }).replace("__APBC_KIND__", kind)
+}
+
 fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
@@ -151,53 +186,6 @@ fn address(from: &str, to: &str, text: &str) -> String {
     format!("https://translate.google.com/?sl={}&tl={}&text={}&op=translate", encode(from), encode(to), encode(text))
 }
 
-/// Never call this from the UI thread: on Windows creating a window there deadlocks.
-fn window(app: &AppHandle, url: &str, dark: bool) -> Result<(WebviewWindow, bool), String> {
-    let st = app.state::<Translator>();
-    let _one = st.create.lock().unwrap();
-    if let Some(w) = app.get_webview_window(LABEL) {
-        return Ok((w, false));
-    }
-    let main = app.get_webview_window("main").ok_or("No main window")?;
-    let nav = app.clone();
-    let w = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url.parse().map_err(|_| "Bad address")?))
-        .title("Translation")
-        .inner_size(460.0, 400.0)
-        .min_inner_size(320.0, 240.0)
-        .visible(false)
-        .focused(false)
-        .skip_taskbar(true)
-        .minimizable(false)
-        .maximizable(false)
-        .theme(Some(if dark { Theme::Dark } else { Theme::Light }))
-        .background_color(paper(dark))
-        .initialization_script(SCRIPT.replace("__APBC_DARK__", if dark { "1" } else { "0" }))
-        .on_navigation(move |u| {
-            if u.host_str() == Some(CLOSE) {
-                match u.path().strip_prefix("/key/") {
-                    Some(combo) => {
-                        if let Some(m) = nav.get_webview_window("main") {
-                            let _ = m.set_focus();
-                        }
-                        let _ = nav.emit_to("main", "remote-key", apbc_core::book::unpercent(combo));
-                    }
-                    None => closed_by_user(&nav),
-                }
-                return false;
-            }
-            true
-        })
-        .on_new_window(|u, _| {
-            crate::open_url(u.as_str());
-            NewWindowResponse::Deny
-        })
-        .parent(&main)
-        .and_then(|b| b.build())
-        .map_err(|e| format!("The translation window did not open: {e}"))?;
-    *st.dark.lock().unwrap() = Some(dark);
-    Ok((w, true))
-}
-
 /// Shown while the page loads, so that there is no white flash in the dark theme.
 fn paper(dark: bool) -> Color {
     if dark {
@@ -207,25 +195,133 @@ fn paper(dark: bool) -> Color {
     }
 }
 
-fn set_dark(app: &AppHandle, w: &WebviewWindow, dark: bool) {
+fn theme(dark: bool) -> Theme {
+    if dark {
+        Theme::Dark
+    } else {
+        Theme::Light
+    }
+}
+
+/// What the pages ask for by navigating to SIGNAL.
+fn signal(app: &AppHandle, u: &Url) -> bool {
+    if u.host_str() != Some(SIGNAL) {
+        return true;
+    }
+    match u.path() {
+        "/dock" => {
+            let _ = app.emit_to("main", "translator-dock", ());
+        }
+        p if p.starts_with("/key/") => {
+            focus_reader(app);
+            let _ = app.emit_to("main", "remote-key", apbc_core::book::unpercent(&p[5..]));
+        }
+        _ => closed_by_user(app),
+    }
+    false
+}
+
+fn focus_reader(app: &AppHandle) {
+    if let Some(m) = app.get_webview_window("main") {
+        let _ = m.set_focus();
+    }
+    if let Some(v) = app.get_webview("main") {
+        let _ = v.set_focus();
+    }
+}
+
+// ---------------------------------------------------------------- creating the pages
+
+/// Never call these from the UI thread: on Windows creating a webview there deadlocks.
+fn popup(app: &AppHandle, url: &str, dark: bool) -> Result<(WebviewWindow, bool), String> {
+    let st = app.state::<Translator>();
+    let _one = st.create.lock().unwrap();
+    if let Some(w) = app.get_webview_window(POPUP) {
+        return Ok((w, false));
+    }
+    let main = app.get_webview_window("main").ok_or("No main window")?;
+    let nav = app.clone();
+    let w = WebviewWindowBuilder::new(app, POPUP, WebviewUrl::External(url.parse().map_err(|_| "Bad address")?))
+        .title("Translation")
+        .inner_size(460.0, 400.0)
+        .min_inner_size(300.0, 220.0)
+        .visible(false)
+        .focused(false)
+        .skip_taskbar(true)
+        .minimizable(false)
+        .maximizable(false)
+        .theme(Some(theme(dark)))
+        .background_color(paper(dark))
+        .initialization_script(script(dark, "popup"))
+        .on_navigation(move |u| signal(&nav, u))
+        .on_new_window(|u, _| {
+            crate::open_url(u.as_str());
+            NewWindowResponse::Deny
+        })
+        .parent(&main)
+        .and_then(|b| b.build())
+        .map_err(|e| format!("The translation window did not open: {e}"))?;
+    Ok((w, true))
+}
+
+fn dock(app: &AppHandle, url: &str, dark: bool, a: Rect) -> Result<(Webview, bool), String> {
+    let st = app.state::<Translator>();
+    let _one = st.create.lock().unwrap();
+    if let Some(v) = app.get_webview(DOCK) {
+        return Ok((v, false));
+    }
+    let win = app.get_window("main").ok_or("No main window")?;
+    let nav = app.clone();
+    let b = WebviewBuilder::new(DOCK, WebviewUrl::External(url.parse().map_err(|_| "Bad address")?))
+        .focused(false)
+        .background_color(paper(dark))
+        .initialization_script(script(dark, "dock"))
+        .on_navigation(move |u| signal(&nav, u))
+        .on_new_window(|u, _| {
+            crate::open_url(u.as_str());
+            NewWindowResponse::Deny
+        });
+    let v = win
+        .add_child(b, LogicalPosition::new(a.x, a.y), LogicalSize::new(a.w.max(1.0), a.h.max(1.0)))
+        .map_err(|e| format!("The sidebar did not open: {e}"))?;
+    Ok((v, true))
+}
+
+/// The theme lives in the WebView2 profile shared by all pages, and follows the window theme.
+fn set_dark(app: &AppHandle, dark: bool) {
     let st = app.state::<Translator>();
     let mut now = st.dark.lock().unwrap();
     if *now == Some(dark) {
         return;
     }
     *now = Some(dark);
-    let _ = w.set_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
-    let _ = w.set_background_color(Some(paper(dark)));
-    let _ = w.eval(format!("window.__apbcDark && __apbcDark({dark})"));
+    let js = format!("window.__apbcDark && __apbcDark({dark})");
+    if let Some(m) = app.get_window("main") {
+        let _ = m.set_theme(Some(theme(dark)));
+    }
+    if let Some(w) = app.get_webview_window(POPUP) {
+        let _ = w.set_theme(Some(theme(dark)));
+        let _ = w.set_background_color(Some(paper(dark)));
+        let _ = w.eval(&js);
+    }
+    if let Some(v) = app.get_webview(DOCK) {
+        let _ = v.set_background_color(Some(paper(dark)));
+        let _ = v.eval(&js);
+    }
 }
+
+/// Put new text into a page that is already open, or load it the long way.
+fn load_js(text: &str, url: &str) -> String {
+    let js = |s: &str| serde_json::to_string(s).unwrap();
+    format!("window.__apbc ? __apbc({}, {}) : location.replace({})", js(text), js(url), js(url))
+}
+
+// ---------------------------------------------------------------- commands
 
 #[tauri::command]
 pub async fn translator_warm(app: AppHandle, from: String, to: String, dark: bool) -> Result<(), String> {
-    let (w, fresh) = window(&app, &address(&from, &to, ""), dark)?;
-    if !fresh {
-        set_dark(&app, &w, dark);
-    }
-    Ok(())
+    set_dark(&app, dark);
+    popup(&app, &address(&from, &to, ""), dark).map(|_| ())
 }
 
 #[tauri::command]
@@ -237,30 +333,71 @@ pub async fn translate(app: AppHandle, r: Request) -> Result<(), String> {
         crate::open_url(&url);
         return Ok(());
     }
-    let (w, fresh) = window(&app, &url, r.dark)?;
-    set_dark(&app, &w, r.dark);
+    set_dark(&app, r.dark);
+    if r.mode == "dock" {
+        let a = r.area.ok_or("No sidebar area")?;
+        hide_popup(&app);
+        let (v, fresh) = dock(&app, &url, r.dark, a)?;
+        if !fresh {
+            v.eval(load_js(&text, &url)).map_err(|e| e.to_string())?;
+        }
+        place_dock(&v, a);
+        let _ = v.show();
+        return Ok(());
+    }
+    if let Some(v) = app.get_webview(DOCK) {
+        let _ = v.hide();
+    }
+    let (w, fresh) = popup(&app, &url, r.dark)?;
     if !fresh {
-        let js = |s: &str| serde_json::to_string(s).unwrap();
-        w.eval(format!("window.__apbc ? __apbc({}, {}) : location.replace({})", js(&text), js(&url), js(&url))).map_err(|e| e.to_string())?;
+        w.eval(load_js(&text, &url)).map_err(|e| e.to_string())?;
     }
+    // It goes next to the selection the first time only; after that it stays where it is.
     let st = app.state::<Translator>();
-    let dock = r.mode == "dock";
-    let was_dock = st.dock.swap(dock, Ordering::Relaxed);
-    if was_dock != dock || fresh {
-        let _ = w.set_decorations(!dock);
-        let _ = w.set_min_size((!dock).then_some(LogicalSize::new(320.0, 240.0)));
-    }
-    if dock {
-        place_docked(&app, &w, r.width);
-    } else {
+    if !st.placed.swap(true, Ordering::Relaxed) {
         place_popup(&app, &w, &r);
     }
-    show(&app, &w);
+    show_quiet(&w);
+    *st.main_at.lock().unwrap() = app.get_webview_window("main").and_then(|m| m.outer_position().ok());
     Ok(())
 }
 
-/// Show without taking the focus: the keyboard must go on turning pages and selecting.
-fn show(app: &AppHandle, w: &WebviewWindow) {
+/// The sidebar frame moved or changed size.
+#[tauri::command]
+pub async fn translator_area(app: AppHandle, area: Rect) {
+    if let Some(v) = app.get_webview(DOCK) {
+        place_dock(&v, area);
+    }
+}
+
+#[tauri::command]
+pub async fn translator_hide(app: AppHandle) {
+    hide_all(&app);
+}
+
+fn place_dock(v: &Webview, a: Rect) {
+    let _ = v.set_position(LogicalPosition::new(a.x, a.y));
+    let _ = v.set_size(LogicalSize::new(a.w.max(1.0), a.h.max(1.0)));
+}
+
+fn hide_all(app: &AppHandle) {
+    hide_popup(app);
+    if let Some(v) = app.get_webview(DOCK) {
+        let _ = v.hide();
+    }
+}
+
+pub fn closed_by_user(app: &AppHandle) {
+    hide_all(app);
+    focus_reader(app);
+    let _ = app.emit_to("main", "translator-closed", ());
+}
+
+// ---------------------------------------------------------------- the floating window
+
+/// Windows shows it without taking the focus. Tauri must not be asked for visibility afterwards:
+/// it does not know about the native call, so visibility is always asked of the OS.
+fn show_quiet(w: &WebviewWindow) {
     #[cfg(windows)]
     if let Ok(h) = w.hwnd() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
@@ -268,35 +405,50 @@ fn show(app: &AppHandle, w: &WebviewWindow) {
         return;
     }
     let _ = w.show();
-    if let Some(m) = app.get_webview_window("main") {
-        let _ = m.set_focus();
+}
+fn hide_popup(app: &AppHandle) {
+    let Some(w) = app.get_webview_window(POPUP) else { return };
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        unsafe { ShowWindow(h.0 as _, SW_HIDE) };
+        return;
     }
+    let _ = w.hide();
+}
+fn visible(w: &WebviewWindow) -> bool {
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        return unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(h.0 as _) } != 0;
+    }
+    w.is_visible().unwrap_or(false)
 }
 
-fn resize(app: &AppHandle, w: &WebviewWindow, s: PhysicalSize<u32>) {
-    *app.state::<Translator>().quiet.lock().unwrap() = Some(s);
-    let _ = w.set_size(s);
+fn move_to(app: &AppHandle, w: &WebviewWindow, p: PhysicalPosition<i32>) {
+    let _ = w.set_position(p);
+    app.state::<Translator>().ours.lock().unwrap().0 = w.outer_position().ok().or(Some(p));
 }
 
 /// Beside the selection: right of it, else left, else wherever it covers the least.
 fn place_popup(app: &AppHandle, w: &WebviewWindow, r: &Request) {
     let Some(main) = app.get_webview_window("main") else { return };
     let (Ok(k), Ok(at)) = (main.scale_factor(), main.inner_position()) else { return };
-    resize(app, w, PhysicalSize::new((r.width * k) as u32, (r.height * k) as u32));
+    let size = PhysicalSize::new((r.width * k) as u32, (r.height * k) as u32);
+    app.state::<Translator>().ours.lock().unwrap().1 = Some(size);
+    let _ = w.set_size(size);
     // Title bar and borders.
     let (ow, oh) = match (w.outer_size(), w.inner_size()) {
         (Ok(o), Ok(i)) => ((o.width - i.width.min(o.width)) as f64, (o.height - i.height.min(o.height)) as f64),
         _ => (0.0, 0.0),
     };
-    let size = (r.width * k + ow, r.height * k + oh);
+    let outer = (r.width * k + ow, r.height * k + oh);
     let sel = (at.x as f64 + r.rect.x * k, at.y as f64 + r.rect.y * k, r.rect.w * k, r.rect.h * k);
     let screen = main.current_monitor().ok().flatten().map(|m| {
         let a = m.work_area();
         (a.position.x as f64, a.position.y as f64, a.size.width as f64, a.size.height as f64)
     });
-    let (x, y) = beside(sel, size, screen.unwrap_or((at.x as f64, at.y as f64, 1e6, 1e6)), 12.0 * k);
-    let _ = w.set_position(PhysicalPosition::new(x as i32, y as i32));
-    *app.state::<Translator>().main_at.lock().unwrap() = main.outer_position().ok();
+    let (x, y) = beside(sel, outer, screen.unwrap_or((at.x as f64, at.y as f64, 1e6, 1e6)), 12.0 * k);
+    move_to(app, w, PhysicalPosition::new(x as i32, y as i32));
 }
 
 type Area = (f64, f64, f64, f64);
@@ -323,71 +475,31 @@ fn beside(sel: Area, size: (f64, f64), scr: Area, gap: f64) -> (f64, f64) {
     }
 }
 
-/// A column along the right edge of the reader, which makes room for it.
-fn place_docked(app: &AppHandle, w: &WebviewWindow, width: f64) {
-    let Some(main) = app.get_webview_window("main") else { return };
-    let (Ok(k), Ok(at), Ok(size)) = (main.scale_factor(), main.inner_position(), main.inner_size()) else { return };
-    let css = width.min(size.width as f64 / k * 0.6).max(280.0).round();
-    let px = (css * k).round() as u32;
-    resize(app, w, PhysicalSize::new(px, size.height));
-    let _ = w.set_position(PhysicalPosition::new(at.x + size.width as i32 - px as i32, at.y));
-    let _ = app.emit_to("main", "dock", css);
-}
-
-/// The reader window moved or changed size: the translation goes with it.
+/// The reader window moved: a visible floating window goes with it.
 pub fn follow(app: &AppHandle) {
-    let (Some(w), Some(main)) = (app.get_webview_window(LABEL), app.get_webview_window("main")) else { return };
-    if !w.is_visible().unwrap_or(false) || main.is_minimized().unwrap_or(false) {
-        return;
-    }
+    let (Some(w), Some(main)) = (app.get_webview_window(POPUP), app.get_webview_window("main")) else { return };
     let st = app.state::<Translator>();
-    if st.dock.load(Ordering::Relaxed) {
-        if let (Ok(s), Ok(k)) = (w.inner_size(), main.scale_factor()) {
-            place_docked(app, &w, s.width as f64 / k);
-        }
-        return;
-    }
     let mut last = st.main_at.lock().unwrap();
-    if let (Some(a), Ok(b), Ok(p)) = (*last, main.outer_position(), w.outer_position()) {
-        if a != b {
-            let _ = w.set_position(PhysicalPosition::new(p.x + b.x - a.x, p.y + b.y - a.y));
+    let Ok(now) = main.outer_position() else { return };
+    if let (Some(a), true, Ok(p)) = (*last, visible(&w) && !main.is_minimized().unwrap_or(false), w.outer_position()) {
+        if a != now {
+            move_to(app, &w, PhysicalPosition::new(p.x + now.x - a.x, p.y + now.y - a.y));
         }
-        *last = Some(b);
     }
+    *last = Some(now);
 }
 
-/// The user dragged the border of the popup: remember the size for next time.
-pub fn resized(app: &AppHandle) {
-    let Some(w) = app.get_webview_window(LABEL) else { return };
+/// The floating window changed size: if it was the user, keep it and remember it for next time.
+pub fn resized(app: &AppHandle, s: PhysicalSize<u32>) {
+    let Some(w) = app.get_webview_window(POPUP) else { return };
     let st = app.state::<Translator>();
-    if st.dock.load(Ordering::Relaxed) || !w.is_visible().unwrap_or(false) {
+    let ours = st.ours.lock().unwrap().1;
+    if !visible(&w) || s.width == 0 || ours.is_some_and(|q| q.width.abs_diff(s.width) < 3 && q.height.abs_diff(s.height) < 3) {
         return;
     }
-    let (Ok(s), Ok(k)) = (w.inner_size(), w.scale_factor()) else { return };
-    let ours = st.quiet.lock().unwrap().is_some_and(|q| q.width.abs_diff(s.width) < 3 && q.height.abs_diff(s.height) < 3);
-    if !ours && s.width > 0 {
+    if let Ok(k) = w.scale_factor() {
         let _ = app.emit_to("main", "translator-size", ((s.width as f64 / k).round(), (s.height as f64 / k).round()));
     }
-}
-
-fn hide(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(LABEL) {
-        let _ = w.hide();
-    }
-    let _ = app.emit_to("main", "dock", 0.0);
-}
-
-#[tauri::command]
-pub async fn translator_hide(app: AppHandle) {
-    hide(&app);
-}
-
-pub fn closed_by_user(app: &AppHandle) {
-    hide(app);
-    if let Some(m) = app.get_webview_window("main") {
-        let _ = m.set_focus();
-    }
-    let _ = app.emit_to("main", "translator-closed", ());
 }
 
 #[cfg(test)]
@@ -398,15 +510,17 @@ mod tests {
         let scr = (0.0, 0.0, 1920.0, 1040.0);
         assert_eq!(beside((200.0, 300.0, 200.0, 100.0), (460.0, 430.0), scr, 12.0), (412.0, 135.0));
         assert_eq!(beside((1500.0, 300.0, 200.0, 100.0), (460.0, 430.0), scr, 12.0), (1028.0, 135.0));
-        // Near the bottom it slides up instead of leaving the screen.
         assert_eq!(beside((200.0, 1000.0, 200.0, 30.0), (460.0, 430.0), scr, 12.0).1, 610.0);
-        // Full-width selection: below it.
         assert_eq!(beside((10.0, 10.0, 1900.0, 300.0), (460.0, 430.0), scr, 12.0).1, 322.0);
-        // Second monitor to the left has negative coordinates.
         assert_eq!(beside((-500.0, 0.0, 400.0, 100.0), (460.0, 430.0), (-1920.0, 0.0, 1920.0, 1040.0), 12.0).0, -972.0);
     }
     #[test]
     fn address_is_encoded() {
         assert_eq!(address("en", "ru", "A&B?\n100%"), "https://translate.google.com/?sl=en&tl=ru&text=A%26B%3F%0A100%25&op=translate");
+    }
+    #[test]
+    fn script_has_no_placeholders_left() {
+        let s = script(true, "popup");
+        assert!(!s.contains("__APBC_"));
     }
 }
