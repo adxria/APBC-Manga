@@ -1,0 +1,13 @@
+{
+  "identifier": "main",
+  "description": "Only the reader window may talk to the program; the Google page gets nothing.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-show",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "dialog:allow-open"
+  ]
+}

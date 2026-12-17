@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "APBCmanga",
+  "version": "1.0.0",
+  "identifier": "ru.apbc.manga",
+  "build": { "frontendDist": "../dist", "devUrl": "http://localhost:5173", "beforeDevCommand": "npm run dev", "beforeBuildCommand": "npm run build" },
+  "app": {
+    "windows": [
+      {
+        "label": "main", "title": "APBCmanga", "width": 1280, "height": 860, "minWidth": 480, "minHeight": 400,
+        "center": true, "visible": false, "backgroundColor": "#17181b", "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "worker-src": "'self' blob:",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self' data: blob:",
+        "img-src": "'self' blob: data: manga: http://manga.localhost",
+        "connect-src": "'self' blob: ipc: http://ipc.localhost manga: http://manga.localhost"
+      }
+    }
+  },
+  "bundle": { "active": true, "targets": ["nsis"], "icon": ["icons/icon.png", "icons/icon.ico"] }
+}

@@ -1,0 +1,432 @@
+import { api, inTauri, mangaBase, type BookInfo, type Entry } from "./backend.ts";
+import { Home, makeCover } from "./home.ts";
+import { comboLabel, comboOf, findAction, mouseCombo, type Action } from "./keys.ts";
+import { looksLikeStrip, type Fit, type Rect } from "./layout.ts";
+import { assemble } from "./ocrtext.ts";
+import { FIT_NAMES, MODE_NAMES, Panel, recording } from "./panel.ts";
+import type { PageSource } from "./renderer.ts";
+import { Reader } from "./reader.ts";
+import { Selector } from "./select.ts";
+import { flushHistory, flushSettings, loadHistory, loadSettings, onSettings, recall, recallView, remember, setSetting, settings, type Mode, type ViewSettings } from "./settings.ts";
+import { h, icon, iconButton, message, toast } from "./ui.ts";
+
+const app = document.getElementById("app")!;
+
+// ------------------------------------------------------------ pieces of the window
+
+const reader = new Reader({ moved, edge, tap: () => bars(!app.classList.contains("bars")) });
+const selector = new Selector(reader.el, (r) => void translateArea(r));
+const panel = new Panel({ get: () => (reader.book ? reader.view : settings.view), set: setView }, () => app.classList.toggle("with-panel", panel.open));
+const home = new Home({ open: (p) => void open(p), pickFile: () => void pick(false), pickFolder: () => void pick(true), settings: () => panel.toggle() });
+
+const title = h("div", { class: "title" });
+const modes = (["single", "double", "auto", "strip"] as Mode[]).map((m) => iconButton(m, MODE_NAMES[m], () => setView({ mode: m })));
+const dirButton = h("button", { class: "ib", onclick: () => run("dir") });
+const prevCh = iconButton("prev", "", () => run("prevChapter")), nextCh = iconButton("next", "", () => run("nextChapter"));
+const topBar = h("header", { class: "top" },
+  iconButton("back", "Library", () => run("library")), title,
+  h("div", { class: "cluster" }, ...modes), dirButton,
+  h("button", { class: "ib accent", onclick: () => run("ocr"), "aria-label": "Select and translate" }, icon("select"), h("span", {}, "Translate")),
+  iconButton("settings", "Settings", () => run("settings")), iconButton("full", "Full screen", () => run("fullscreen")));
+const pageInput = h("input", { class: "page-input", inputMode: "numeric", "aria-label": "Page number" });
+const total = h("span", {});
+const range = h("input", { type: "range", min: "0", step: "1", "aria-label": "Page" });
+const bottomBar = h("footer", { class: "bottom" }, prevCh, h("div", { class: "page-no" }, pageInput, total), range, nextCh);
+const corner = h("div", { class: "corner", "aria-hidden": "true" });
+const readerView = h("section", { class: "reading", hidden: true }, reader.el, selector.el, corner, topBar, bottomBar);
+app.append(home.el, readerView, panel.el);
+
+// ------------------------------------------------------------ opening
+
+let siblings: Entry[] = [];
+let chapter = -1;
+let closePdf: (() => void) | undefined;
+let opening = 0;
+let edgeArmed: { dir: number; until: number } | undefined;
+
+async function open(path: string, at?: "end") {
+  const mine = ++opening;
+  app.classList.add("busy");
+  document.querySelector(".toast")?.remove();
+  try {
+    if ((await api.inspect(path)).what === "shelf") {
+      if (mine !== opening) return;
+      await showHome();
+      await home.browse(path);
+      return;
+    }
+    const book = await api.openBook(path);
+    let pages = book.pages, source: PageSource | undefined, close: (() => void) | undefined;
+    if (book.kind === "pdf") {
+      const { openPdf } = await import("./pdf.ts");
+      ({ pages, source, close } = await openPdf(book));
+    }
+    if (mine !== opening) {
+      close?.();
+      return void api.closeBook(book.id);
+    }
+    leaveBook();
+    closePdf = close;
+    const known = recall(book.path);
+    const view: ViewSettings = { ...pickView(settings.view), ...recallView(book.path) };
+    if (!known?.view && settings.view.autoStrip && looksLikeStrip(pages)) view.mode = "strip";
+    const start = book.start ?? (at === "end" ? pages.length - 1 : known && !known.done ? known.page : 0);
+    home.el.hidden = true;
+    readerView.hidden = false;
+    reader.open(book, pages, start, view, known?.alone ?? [], source);
+    reader.el.focus();
+    document.title = `${book.title} — APBCmanga`;
+    title.textContent = book.title;
+    title.title = book.path;
+    bars(true);
+    barsTimer = window.setTimeout(() => bars(false), 1800);
+    if (book.streaming) void followSizes(book);
+    void cacheCover(book, source);
+    void findSiblings(book);
+    void api.ocrWarm(settings.ocr.engine);
+    if (settings.ocr.show !== "browser") void api.translatorWarm(settings.ocr.from, settings.ocr.to);
+  } catch (e) {
+    if (mine === opening) toast(message(e), undefined, 7000);
+  } finally {
+    if (mine === opening) app.classList.remove("busy");
+  }
+}
+const pickView = (v: ViewSettings): ViewSettings => ({ mode: v.mode, dir: v.dir, fit: v.fit });
+
+async function followSizes(b: BookInfo) {
+  while (reader.book === b) {
+    const s = await api.bookSizes(b.id).catch(() => null);
+    if (!s || reader.book !== b) return;
+    reader.updateSizes(s.sizes);
+    if (s.done) {
+      if (s.error) toast(s.error, undefined, 7000);
+      else if (!recall(b.path)?.view && settings.view.autoStrip && looksLikeStrip(reader.pages)) setView({ mode: "strip" });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+async function cacheCover(b: BookInfo, source?: PageSource) {
+  try {
+    if ((await fetch(`${mangaBase}cover/${encodeURIComponent(b.path)}`)).ok) return;
+    const bmp = source ? await source.draw(0) : await (await fetch(`${mangaBase}${b.id}/0`)).blob();
+    await api.saveCover(b.path, await makeCover(bmp));
+  } catch (e) {
+    console.warn("cover", e);
+  }
+}
+async function findSiblings(b: BookInfo) {
+  siblings = [];
+  chapter = -1;
+  const list = await api.siblings(b.path).catch(() => []);
+  if (reader.book !== b) return;
+  siblings = list;
+  chapter = list.findIndex((e) => e.path === b.path);
+  const label = (x: HTMLElement, e: Entry | undefined, none: string) => {
+    x.title = e ? e.name : none;
+    x.setAttribute("aria-label", x.title);
+    (x as HTMLButtonElement).disabled = !e;
+  };
+  label(prevCh, siblings[chapter - 1], "This is the first chapter in the folder");
+  label(nextCh, siblings[chapter + 1], "This is the last chapter in the folder");
+  foot();
+}
+function foot() {
+  const next = chapter >= 0 ? siblings[chapter + 1] : undefined;
+  reader.stripFoot?.replaceChildren(next ? h("button", { class: "btn", onclick: () => void open(next.path) }, `Next: ${next.name}`) : h("span", { class: "mute" }, "The end"));
+}
+function leaveBook() {
+  if (!reader.book) return;
+  const id = reader.book.id;
+  hideTranslation();
+  reader.close();
+  closePdf?.();
+  closePdf = undefined;
+  void api.closeBook(id);
+}
+async function showHome() {
+  leaveBook();
+  readerView.hidden = true;
+  home.el.hidden = false;
+  document.title = "APBCmanga";
+}
+function library() {
+  if (!reader.book) return void home.up();
+  void showHome().then(() => home.refresh());
+}
+async function pick(directory: boolean) {
+  if (!inTauri) return toast("File picking only works in the app");
+  const { open: dialog } = await import("@tauri-apps/plugin-dialog");
+  const p = await dialog({
+    directory, multiple: false, title: directory ? "Manga folder" : "Chapter or page",
+    filters: directory ? undefined : [
+      { name: "Manga", extensions: ["cbz", "cbr", "cb7", "cbt", "zip", "rar", "7z", "tar", "epub", "pdf", "jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"] },
+    ],
+  });
+  if (typeof p === "string") void open(p);
+}
+
+// ------------------------------------------------------------ position, bars, chapters
+
+function moved() {
+  const b = reader.book;
+  if (!b) return;
+  const n = reader.pages.length;
+  range.max = String(n - 1);
+  range.value = String(reader.page);
+  range.dir = !reader.isStrip && reader.view.dir === "rtl" ? "rtl" : "ltr";
+  range.style.setProperty("--at", `${n > 1 ? (reader.page / (n - 1)) * 100 : 100}%`);
+  if (document.activeElement !== pageInput) pageInput.value = reader.label;
+  total.textContent = ` / ${n}`;
+  corner.textContent = `${reader.label} / ${n}` + (reader.zoom !== 1 && !reader.isStrip ? `  ·  ${Math.round(reader.zoom * 100)}%` : "");
+  modes.forEach((m, i) => m.setAttribute("aria-pressed", String(reader.view.mode === (["single", "double", "auto", "strip"] as Mode[])[i])));
+  const rtl = reader.view.dir === "rtl";
+  dirButton.replaceChildren(icon(rtl ? "rtl" : "ltr"));
+  dirButton.title = rtl ? "Right to left" : "Left to right";
+  dirButton.setAttribute("aria-label", "Reading direction: " + dirButton.title.toLowerCase());
+  bottomBar.classList.toggle("rtl", range.dir === "rtl");
+  const key = b.id + ":" + reader.label;
+  if (key !== lastPlace) {
+    lastPlace = key;
+    edgeArmed = undefined;
+    if (settings.ocr.autoHide && settings.ocr.show === "popup") hideTranslation();
+    else selector.clear();
+  }
+  if (reader.isStrip && reader.stripFoot && !reader.stripFoot.childElementCount) foot();
+  const old = recall(b.path);
+  remember({ path: b.path, title: b.title, page: reader.page, total: n, ts: Date.now(), done: reader.atEnd || (!!old?.done && reader.page >= old.page), view: old?.view, alone: reader.alone.size ? [...reader.alone] : undefined });
+}
+let lastPlace = "";
+
+function edge(d: 1 | -1) {
+  const e = chapter >= 0 ? siblings[chapter + d] : undefined;
+  if (!e || !settings.flip.autoChapter) return toast(d > 0 ? (e ? "End of chapter" : "This is the last chapter in the folder") : "This is the start");
+  const now = performance.now();
+  // Ignore the tail of the same movement, then ask for one more.
+  if (edgeArmed?.dir === d && now < edgeArmed.until) {
+    if (now < edgeArmed.until - 3600) return;
+    edgeArmed = undefined;
+    document.querySelector(".toast")?.remove();
+    return void open(e.path, d < 0 ? "end" : undefined);
+  }
+  edgeArmed = { dir: d, until: now + 4000 };
+  toast(d > 0 ? `End of chapter. Turn once more to open "${e.name}"` : `Start of chapter. Turn once more to open "${e.name}"`, undefined, 4000);
+}
+
+let barsTimer = 0;
+function bars(on: boolean) {
+  clearTimeout(barsTimer);
+  app.classList.toggle("bars", on);
+}
+window.addEventListener("pointermove", (e) => {
+  app.classList.remove("idle");
+  clearTimeout(idleTimer);
+  idleTimer = window.setTimeout(() => app.classList.add("idle"), 1600);
+  if (readerView.hidden || e.buttons) return;
+  const r = readerView.getBoundingClientRect();
+  app.classList.toggle("near-top", e.clientY - r.top < 36);
+  app.classList.toggle("near-bottom", r.bottom - e.clientY < 44);
+});
+let idleTimer = 0;
+document.addEventListener("pointerleave", () => app.classList.remove("near-top", "near-bottom"));
+
+range.addEventListener("input", () => reader.goto(+range.value));
+range.addEventListener("change", () => reader.el.focus());
+pageInput.addEventListener("focus", () => pageInput.select());
+pageInput.addEventListener("keydown", (e) => {
+  e.stopPropagation();
+  if (e.key === "Enter") {
+    const n = parseInt(pageInput.value, 10);
+    if (n > 0) reader.goto(n - 1);
+  }
+  if (e.key === "Enter" || e.key === "Escape") reader.el.focus();
+});
+pageInput.addEventListener("blur", () => (pageInput.value = reader.label));
+
+// ------------------------------------------------------------ view
+
+function setView(v: Partial<ViewSettings>) {
+  const b = reader.book;
+  if (!b) {
+    for (const [k, x] of Object.entries(v)) if (k === "mode" || k === "dir" || k === "fit") setSetting("view", k, x as never);
+    return;
+  }
+  const { mode, dir, fit } = { ...reader.view, ...v };
+  const dirChanged = dir !== reader.view.dir;
+  reader.view = { mode, dir, fit };
+  const item = recall(b.path);
+  if (item) remember({ ...item, view: { mode, dir, fit } });
+  dirChanged ? reader.redraw() : reader.relayout();
+  hideTranslation();
+  panel.refresh();
+}
+onSettings((s) => {
+  document.documentElement.style.setProperty("--bg", settings.look.bg);
+  app.classList.toggle("no-corner", !settings.look.pageNumber);
+  if (s === "look") quality !== settings.look.quality ? reader.redraw() : reader.rebuild();
+  if (s === "view") reader.relayout();
+  quality = settings.look.quality;
+  hintKey();
+});
+let quality = settings.look.quality;
+function hintKey() {
+  const k = settings.keys.ocr[0];
+  (topBar.querySelector(".accent") as HTMLElement).title = k ? `Select and translate: ${comboLabel(k)}` : "Select and translate";
+}
+
+// ------------------------------------------------------------ OCR and translation
+
+let reading = 0;
+
+async function translateArea(sel: Rect) {
+  const mine = ++reading, o = settings.ocr;
+  try {
+    const parts = reader.cropParts(sel);
+    if (!parts.length) return selector.clear();
+    const img = await reader.renderer.crop(parts);
+    const r = await api.ocr(img.w, img.h, img.data, o.engine);
+    if (mine !== reading) return;
+    const text = assemble(r.fragments, { dir: reader.view.dir, fixCaps: o.fixCaps, joinLines: o.joinLines });
+    if (r.note) toast(r.note, undefined, 6000);
+    if (!text) {
+      selector.clear();
+      return toast("No text found. Draw around the whole bubble with a little margin");
+    }
+    selector.settle();
+    if (o.copy) void navigator.clipboard.writeText(text).catch(() => {});
+    console.info(`OCR ${r.engine} ${r.ms} ms: ${text}`);
+    await api.translate({ text, from: o.from, to: o.to, mode: o.show, rect: sel, width: o.width, height: o.height });
+    translated = o.show !== "browser";
+  } catch (e) {
+    if (mine !== reading) return;
+    selector.clear();
+    toast(message(e), undefined, 7000);
+  }
+}
+let translated = false;
+function hideTranslation() {
+  reading++;
+  selector.clear();
+  if (translated) void api.translatorHide();
+  translated = false;
+}
+
+// ------------------------------------------------------------ commands
+
+async function fullscreen() {
+  if (!inTauri) return void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const w = getCurrentWindow();
+  await w.setFullscreen(!(await w.isFullscreen()));
+}
+
+const FITS: Fit[] = ["page", "width", "height", "original"];
+const inReader: Partial<Record<Action, () => void>> = {
+  ocr: () => (selector.active ? selector.clear() : (hideTranslation(), selector.arm())),
+  left: () => reader.side("left"), right: () => reader.side("right"),
+  next: () => reader.turn(1), prev: () => reader.turn(-1),
+  down: () => reader.scrollLines(1), up: () => reader.scrollLines(-1),
+  stepDown: () => reader.stepScreen(1), stepUp: () => reader.stepScreen(-1),
+  first: () => reader.goto(0), last: () => reader.goto(reader.pages.length - 1),
+  nextChapter: () => (siblings[chapter + 1] ? void open(siblings[chapter + 1].path) : toast("This is the last chapter in the folder")),
+  prevChapter: () => (chapter > 0 ? void open(siblings[chapter - 1].path) : toast("This is the first chapter in the folder")),
+  single: () => setView({ mode: "single" }), double: () => setView({ mode: "double" }), auto: () => setView({ mode: "auto" }), strip: () => setView({ mode: "strip" }),
+  dir: () => {
+    setView({ dir: reader.view.dir === "rtl" ? "ltr" : "rtl" });
+    toast(reader.view.dir === "rtl" ? "Right to left" : "Left to right", undefined, 1200);
+  },
+  shift: () => reader.shiftSpread(),
+  fit: () => {
+    setView({ fit: FITS[(FITS.indexOf(reader.view.fit) + 1) % FITS.length] });
+    toast(FIT_NAMES[reader.view.fit], undefined, 1200);
+  },
+  zoomIn: () => zoom(1.2), zoomOut: () => zoom(1 / 1.2),
+  zoomReset: () => (reader.isStrip ? setSetting("view", "stripPercent", 55) : reader.setZoom(1)),
+  goto: () => (bars(true), pageInput.focus()),
+  bars: () => bars(!app.classList.contains("bars")),
+};
+const anywhere: Partial<Record<Action, () => void>> = {
+  settings: () => panel.toggle(), fullscreen: () => void fullscreen(), open: () => void pick(false), library,
+};
+function zoom(k: number, at?: { x: number; y: number }) {
+  if (!reader.isStrip) return reader.zoomBy(k, at);
+  setSetting("view", "stripPercent", Math.round(Math.min(100, Math.max(15, settings.view.stripPercent * k))));
+}
+function run(a: Action) {
+  (anywhere[a] ?? (reader.book ? inReader[a] : undefined))?.();
+}
+
+window.addEventListener("keydown", (e) => {
+  if (recording) return;
+  if (e.code === "Escape") {
+    if (selector.active) selector.clear();
+    else if (translated || !selector.el.hidden) hideTranslation();
+    else if (panel.open) panel.toggle(false);
+    return;
+  }
+  const t = e.target as HTMLElement;
+  const typing = t.matches("input:not([type=range]):not([type=checkbox]), select, textarea");
+  const control = t.closest("button, input, select, a") && (e.code === "Space" || e.code === "Enter" || (t.matches("input") && e.code.startsWith("Arrow")));
+  if (typing || control) return;
+  const a = findAction(settings.keys, comboOf(e));
+  if (!a) return;
+  e.preventDefault();
+  // Holding a key scrolls and turns pages, but must not flicker modes.
+  if (e.repeat && !["left", "right", "next", "prev", "down", "up", "stepDown", "stepUp", "zoomIn", "zoomOut"].includes(a)) return;
+  run(a);
+});
+window.addEventListener("mousedown", (e) => {
+  const a = recording ? undefined : findAction(settings.keys, mouseCombo(e));
+  if (!a) return;
+  e.preventDefault();
+  run(a);
+});
+// Side buttons would otherwise navigate the page away.
+window.addEventListener("mouseup", (e) => e.button >= 3 && e.preventDefault());
+window.addEventListener("contextmenu", (e) => (e.target as HTMLElement).matches("input") || e.preventDefault());
+reader.el.addEventListener("pointerdown", (e) => {
+  if (e.button !== 2 || !settings.ocr.rightDrag || !reader.book) return;
+  hideTranslation();
+  selector.begin(e);
+});
+window.addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  if (reader.book && reader.el.contains(e.target as Node)) zoom(Math.exp(-Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 100) * 0.0016), { x: e.clientX, y: e.clientY });
+}, { passive: false });
+
+// ------------------------------------------------------------ start
+
+async function start() {
+  await Promise.all([loadSettings(), loadHistory()]);
+  document.documentElement.style.setProperty("--bg", settings.look.bg);
+  app.classList.toggle("no-corner", !settings.look.pageNumber);
+  quality = settings.look.quality;
+  hintKey();
+  home.recent();
+  if (inTauri) {
+    const [{ getCurrentWebview }, { listen }, { getCurrentWindow }] = await Promise.all([import("@tauri-apps/api/webview"), import("@tauri-apps/api/event"), import("@tauri-apps/api/window")]);
+    await getCurrentWebview().onDragDropEvent(({ payload: p }) => {
+      app.classList.toggle("drop", p.type === "enter" || p.type === "over");
+      if (p.type === "drop" && p.paths[0]) void open(p.paths[0]);
+    });
+    await listen<string>("open-path", (e) => void open(e.payload));
+    await listen("translator-closed", () => ((translated = false), selector.clear()));
+    await listen<[number, number]>("translator-size", (e) => {
+      settings.ocr.width = e.payload[0];
+      settings.ocr.height = e.payload[1];
+      void flushSettings();
+    });
+    await listen<number>("dock", (e) => readerView.style.setProperty("--dock", e.payload + "px"));
+    const w = getCurrentWindow();
+    await w.onCloseRequested(async () => {
+      await Promise.race([Promise.all([flushHistory(), flushSettings()]), new Promise((r) => setTimeout(r, 1500))]);
+    });
+    await w.show();
+  }
+  const p = await api.startupPath();
+  if (p) await open(p);
+}
+void start();
+
+if (!inTauri) Object.assign(window, { reader, settings, setSetting, openPath: open, selector });
