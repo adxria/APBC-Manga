@@ -26,7 +26,7 @@ export interface TranslateRequest {
   text: string; from: string; to: string; mode: "popup" | "dock" | "browser";
   /** Selection in CSS pixels of the reader window. */
   rect: { x: number; y: number; w: number; h: number };
-  width: number; height: number;
+  width: number; height: number; dark: boolean;
 }
 
 export const api = {
@@ -54,7 +54,7 @@ export const api = {
     return call<OcrResult>("ocr", body);
   },
   translate: (r: TranslateRequest) => call<void>("translate", { r }),
-  translatorWarm: (from: string, to: string) => call<void>("translator_warm", { from, to }),
+  translatorWarm: (from: string, to: string, dark: boolean) => call<void>("translator_warm", { from, to, dark }),
   translatorHide: () => call<void>("translator_hide"),
 };
 

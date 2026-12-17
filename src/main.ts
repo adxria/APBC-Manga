@@ -84,7 +84,7 @@ async function open(path: string, at?: "end") {
     void cacheCover(book, source);
     void findSiblings(book);
     void api.ocrWarm(settings.ocr.engine);
-    if (settings.ocr.show !== "browser") void api.translatorWarm(settings.ocr.from, settings.ocr.to);
+    if (settings.ocr.show !== "browser") void api.translatorWarm(settings.ocr.from, settings.ocr.to, settings.ocr.dark);
   } catch (e) {
     if (mine === opening) toast(message(e), undefined, 7000);
   } finally {
@@ -265,10 +265,16 @@ onSettings((s) => {
   app.classList.toggle("no-corner", !settings.look.pageNumber);
   if (s === "look") quality !== settings.look.quality ? reader.redraw() : reader.rebuild();
   if (s === "view") reader.relayout();
+  // Re-theme the translation window at once instead of at the next selection.
+  if (s === "ocr" && inTauri && settings.ocr.dark !== warmDark && settings.ocr.show !== "browser") {
+    warmDark = settings.ocr.dark;
+    void api.translatorWarm(settings.ocr.from, settings.ocr.to, warmDark);
+  }
   quality = settings.look.quality;
   hintKey();
 });
 let quality = settings.look.quality;
+let warmDark = settings.ocr.dark;
 function hintKey() {
   const k = settings.keys.ocr[0];
   (topBar.querySelector(".accent") as HTMLElement).title = k ? `Select and translate: ${comboLabel(k)}` : "Select and translate";
@@ -295,7 +301,7 @@ async function translateArea(sel: Rect) {
     selector.settle();
     if (o.copy) void navigator.clipboard.writeText(text).catch(() => {});
     console.info(`OCR ${r.engine} ${r.ms} ms: ${text}`);
-    await api.translate({ text, from: o.from, to: o.to, mode: o.show, rect: sel, width: o.width, height: o.height });
+    await api.translate({ text, from: o.from, to: o.to, mode: o.show, rect: sel, width: o.width, height: o.height, dark: o.dark });
     translated = o.show !== "browser";
   } catch (e) {
     if (mine !== reading) return;
@@ -402,6 +408,7 @@ async function start() {
   document.documentElement.style.setProperty("--bg", settings.look.bg);
   app.classList.toggle("no-corner", !settings.look.pageNumber);
   quality = settings.look.quality;
+  warmDark = settings.ocr.dark;
   hintKey();
   home.recent();
   if (inTauri) {

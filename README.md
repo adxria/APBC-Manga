@@ -35,6 +35,8 @@ speech bubble, and the text is recognized and opened in Google Translate right n
   and all-caps lettering is converted to normal case, which Google translates noticeably better.
 - The ordinary Google Translate page in a small window next to the selection, docked to the
   side, or in the default browser. No API keys, no accounts.
+- Optional dark theme for the translation window: Google's own dark scheme when the page
+  provides one, otherwise a lightweight inverting filter in the spirit of Dark Reader.
 
 Every key and mouse button can be reassigned in Settings → Keys.
 

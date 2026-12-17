@@ -6,7 +6,7 @@ use std::sync::{
     Mutex,
 };
 use tauri::{
-    utils::config::Color, webview::NewWindowResponse, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    utils::config::Color, Theme, webview::NewWindowResponse, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
 
@@ -19,6 +19,8 @@ pub struct Translator {
     /// Held while the window is being created: the warm-up and the first request may race.
     create: Mutex<()>,
     dock: AtomicBool,
+    /// Theme the window was last given.
+    dark: Mutex<Option<bool>>,
     main_at: Mutex<Option<PhysicalPosition<i32>>>,
     /// Our own resizing must not be taken for the user's.
     quiet: Mutex<Option<PhysicalSize<u32>>>,
@@ -40,6 +42,7 @@ pub struct Request {
     rect: Rect,
     width: f64,
     height: f64,
+    dark: bool,
 }
 
 /// Runs inside the Google page.
@@ -48,6 +51,48 @@ const SCRIPT: &str = r#"(() => {
   addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); location.href = "https://apbcmanga.invalid/"; }
   }, true);
+
+  // Dark theme, a very small cousin of Dark Reader. The window first asks the page for its own
+  // dark scheme (prefers-color-scheme). If the page still has a light background, the whole page
+  // is inverted with one filter and pictures are inverted back, as Dark Reader's "filter" mode does.
+  const KEY = "apbc-dark";
+  const store = (v) => { try { return v === undefined ? sessionStorage.getItem(KEY) : sessionStorage.setItem(KEY, v); } catch { return null; } };
+  const want = () => (store() ?? "__APBC_DARK__") === "1";
+  const FILTER = "html { filter: invert(1) hue-rotate(180deg) contrast(.82) !important; background: #fff !important }" +
+    " img, video, picture, canvas, [style*='background-image'] { filter: invert(1) hue-rotate(180deg) !important }";
+  let filter = null;
+  const light = () => {
+    for (const el of [document.body, document.documentElement]) {
+      const c = el && getComputedStyle(el).backgroundColor.match(/[\d.]+/g);
+      if (c && (c[3] === undefined || +c[3] > 0.1)) return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 128;
+    }
+    return true; // nothing painted yet: the default canvas is white
+  };
+  const theme = () => {
+    // Before the body exists a page with its own dark scheme cannot be told apart: wait for it.
+    const on = want() && (document.body || !matchMedia("(prefers-color-scheme: dark)").matches) && light();
+    const root = document.head || document.documentElement;
+    if (on && !filter && root) {
+      const el = document.createElement("style");
+      el.textContent = FILTER;
+      root.append(el);
+      filter = el;
+    } else if (!on && filter) {
+      filter.remove();
+      filter = null;
+    }
+  };
+  window.__apbcDark = (v) => {
+    store(v ? "1" : "0");
+    theme();
+  };
+  theme();
+  if (!document.documentElement) new MutationObserver((_, o) => document.documentElement && (o.disconnect(), theme())).observe(document, { childList: true });
+  document.addEventListener("DOMContentLoaded", theme);
+  addEventListener("load", theme);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
+  for (const t of [300, 1000, 2500]) setTimeout(theme, t);
+
   if (location.host !== "translate.google.com") return;
   // Leave only the languages, the text and the translation.
   try {
@@ -99,7 +144,7 @@ fn address(from: &str, to: &str, text: &str) -> String {
 }
 
 /// Never call this from the UI thread: on Windows creating a window there deadlocks.
-fn window(app: &AppHandle, url: &str) -> Result<(WebviewWindow, bool), String> {
+fn window(app: &AppHandle, url: &str, dark: bool) -> Result<(WebviewWindow, bool), String> {
     let st = app.state::<Translator>();
     let _one = st.create.lock().unwrap();
     if let Some(w) = app.get_webview_window(LABEL) {
@@ -116,8 +161,9 @@ fn window(app: &AppHandle, url: &str) -> Result<(WebviewWindow, bool), String> {
         .skip_taskbar(true)
         .minimizable(false)
         .maximizable(false)
-        .background_color(Color(255, 255, 255, 255))
-        .initialization_script(SCRIPT)
+        .theme(Some(if dark { Theme::Dark } else { Theme::Light }))
+        .background_color(paper(dark))
+        .initialization_script(SCRIPT.replace("__APBC_DARK__", if dark { "1" } else { "0" }))
         .on_navigation(move |u| {
             if u.host_str() == Some(CLOSE) {
                 closed_by_user(&nav);
@@ -132,12 +178,38 @@ fn window(app: &AppHandle, url: &str) -> Result<(WebviewWindow, bool), String> {
         .parent(&main)
         .and_then(|b| b.build())
         .map_err(|e| format!("The translation window did not open: {e}"))?;
+    *st.dark.lock().unwrap() = Some(dark);
     Ok((w, true))
 }
 
+/// Shown while the page loads, so that there is no white flash in the dark theme.
+fn paper(dark: bool) -> Color {
+    if dark {
+        Color(32, 33, 36, 255)
+    } else {
+        Color(255, 255, 255, 255)
+    }
+}
+
+fn set_dark(app: &AppHandle, w: &WebviewWindow, dark: bool) {
+    let st = app.state::<Translator>();
+    let mut now = st.dark.lock().unwrap();
+    if *now == Some(dark) {
+        return;
+    }
+    *now = Some(dark);
+    let _ = w.set_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
+    let _ = w.set_background_color(Some(paper(dark)));
+    let _ = w.eval(format!("window.__apbcDark && __apbcDark({dark})"));
+}
+
 #[tauri::command]
-pub async fn translator_warm(app: AppHandle, from: String, to: String) -> Result<(), String> {
-    window(&app, &address(&from, &to, "")).map(|_| ())
+pub async fn translator_warm(app: AppHandle, from: String, to: String, dark: bool) -> Result<(), String> {
+    let (w, fresh) = window(&app, &address(&from, &to, ""), dark)?;
+    if !fresh {
+        set_dark(&app, &w, dark);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -149,7 +221,8 @@ pub async fn translate(app: AppHandle, r: Request) -> Result<(), String> {
         crate::open_url(&url);
         return Ok(());
     }
-    let (w, fresh) = window(&app, &url)?;
+    let (w, fresh) = window(&app, &url, r.dark)?;
+    set_dark(&app, &w, r.dark);
     if !fresh {
         let js = |s: &str| serde_json::to_string(s).unwrap();
         w.eval(format!("window.__apbc ? __apbc({}, {}) : location.replace({})", js(&text), js(&url), js(&url))).map_err(|e| e.to_string())?;

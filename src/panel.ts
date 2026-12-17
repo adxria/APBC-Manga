@@ -135,6 +135,7 @@ export class Panel {
       group("Translation window",
         choice("Open in", { popup: "Next to selection", dock: "Docked", browser: "In browser" }, o.show, (x) => (set("ocr", "show", x), this.render())),
         o.show !== "browser" && toggle("Hide when I turn the page", o.autoHide, (x) => set("ocr", "autoHide", x)),
+        o.show !== "browser" && toggle("Dark theme", o.dark, (x) => set("ocr", "dark", x), "Google's own dark theme when the page has one, otherwise a light inverting filter."),
         select("From", LANGS, o.from, (x) => set("ocr", "from", x)),
         select("To", LANGS.filter((l) => l[0] !== "auto"), o.to, (x) => set("ocr", "to", x)),
       ),
