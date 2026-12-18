@@ -134,3 +134,10 @@ export function looksLikeStrip(pages: readonly Size[]): boolean {
   const k = pages.filter((p) => p.w > 0);
   return k.length > 0 && k.filter((p) => p.h / p.w > 2.2).length > k.length / 2;
 }
+
+/** `r` shifted by (dx, dy) but kept inside `bounds`; a rectangle larger than the bounds sticks to the top left. */
+export function moveRect(r: Rect, dx: number, dy: number, bounds: { left: number; top: number; right: number; bottom: number }): Rect {
+  const x = Math.max(bounds.left, Math.min(r.x + dx, bounds.right - r.w));
+  const y = Math.max(bounds.top, Math.min(r.y + dy, bounds.bottom - r.h));
+  return { x, y, w: r.w, h: r.h };
+}

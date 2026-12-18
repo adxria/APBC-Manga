@@ -40,6 +40,9 @@ speech bubble, and the text is recognized and opened in Google Translate right n
 - `E` or a right click to start a selection, or drag with the right button to select at once.
   The next selection can be made right away: the open translation is simply replaced. The
   outline stays on its page through scrolling and zooming.
+- Hold `Ctrl` and drag the outline of a finished selection to move it, for example when the
+  box missed a bit of the bubble. The text under the new position is read and translated as soon
+  as you let go. It stays inside the reading area, and the page around it keeps working.
 - Built-in OCR: PP-OCR models (about 10 MB) inside the executable, running on the CPU
   through [rten](https://github.com/robertknight/rten). Works offline, typically 0.1 to 0.4 s
   per selection.
@@ -63,6 +66,7 @@ Every key and mouse button can be reassigned in Settings → Keys.
 | Action | Key |
 |---|---|
 | Select and translate | `E` or right click, then drag; or drag with the right button |
+| Move the selection | Hold `Ctrl`, drag its outline |
 | Translation in the sidebar / in a window | `T` |
 | Turn pages | `←` `→`, `A` `D`, `Page Up` `Page Down`, mouse wheel, click on the page edges |
 | Down a screen, then next page | `Space` (`Shift+Space` back) |

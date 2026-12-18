@@ -1,6 +1,6 @@
 // Choosing an area with the mouse. After that the outline stays on the page it was drawn on,
 // following it through scrolling, zooming and window resizing.
-import type { Rect } from "./layout.ts";
+import { moveRect, type Rect } from "./layout.ts";
 import { h } from "./ui.ts";
 
 /** Where a finished selection lives: a page box and a rectangle in fractions of it. */
@@ -12,13 +12,81 @@ export class Selector {
   private from?: { x: number; y: number };
   private anchor?: Anchor;
   private raf = 0;
+  /** The rectangle the outline is drawn at now (client pixels). */
+  private shown?: Rect;
+  /** Set while the outline is being carried to another place with Ctrl held. */
+  private moving = false;
+  private ctrl = false;
   active = false;
 
   constructor(private host: HTMLElement, private done: (r: Rect) => void) {
     this.el.append(this.box);
     this.el.addEventListener("pointerdown", (e) => {
+      // With Ctrl held the outline itself is the only thing that takes the pointer (see `movable`).
+      if (e.target === this.box && !this.active) return e.button === 0 && this.ctrl ? this.carry(e) : undefined;
       if (e.button === 0 || e.button === 2) this.begin(e);
     });
+    // Holding Ctrl lets the finished outline be dragged. The modifier is read from every event
+    // that carries it, so a Ctrl pressed while another window had the focus is not missed.
+    const sync = (e: KeyboardEvent | PointerEvent) => this.holdCtrl(e.ctrlKey);
+    window.addEventListener("keydown", sync, true);
+    window.addEventListener("keyup", sync, true);
+    window.addEventListener("pointermove", sync, true);
+    window.addEventListener("blur", () => this.holdCtrl(false));
+  }
+  private holdCtrl(on: boolean) {
+    if (on === this.ctrl) return;
+    this.ctrl = on;
+    this.syncMovable();
+  }
+  /** The outline can be grabbed: there is one on a page, nothing is being drawn, and Ctrl is down. */
+  private syncMovable() {
+    this.el.classList.toggle("movable", this.ctrl && !!this.anchor && !this.active && !this.el.hidden);
+  }
+  /** Ctrl + drag on the outline: move it and read the text at the new place. */
+  private carry(e: PointerEvent) {
+    const start = this.shown;
+    if (!start) return;
+    e.preventDefault();
+    const bounds = this.host.getBoundingClientRect();
+    const from = { x: e.clientX, y: e.clientY };
+    let r = start;
+    this.moving = true;
+    this.el.classList.add("moving");
+    try {
+      this.box.setPointerCapture(e.pointerId);
+    } catch {
+      // The pointer is already gone: the drag ends with the next event.
+    }
+    const move = (m: PointerEvent) => {
+      r = moveRect(start, m.clientX - from.x, m.clientY - from.y, bounds);
+      this.draw(r);
+      this.pin(r); // the page under the outline can change, in a spread or a strip
+    };
+    const end = (u: PointerEvent | null) => {
+      this.box.removeEventListener("pointermove", move);
+      this.box.removeEventListener("pointerup", up);
+      this.box.removeEventListener("pointercancel", up);
+      this.box.removeEventListener("lostpointercapture", lost);
+      this.el.classList.remove("moving");
+      if (!this.moving) return; // cleared with Esc: nothing to read
+      this.moving = false;
+      if (u?.type === "pointercancel" || (r.x === start.x && r.y === start.y)) {
+        // Cancelled, or put back where it was: keep the translation that is already there.
+        this.draw(start);
+        this.pin(start);
+        return this.syncMovable();
+      }
+      this.el.className = "sel busy";
+      this.syncMovable();
+      this.done(r);
+    };
+    const up = (u: PointerEvent) => end(u);
+    const lost = () => end(null);
+    this.box.addEventListener("pointermove", move);
+    this.box.addEventListener("pointerup", up);
+    this.box.addEventListener("pointercancel", up);
+    this.box.addEventListener("lostpointercapture", lost);
   }
   /** Waiting for a drag (crosshair). The previous outline goes away, its translation stays. */
   arm() {
@@ -59,6 +127,7 @@ export class Selector {
       this.active = false;
       this.el.className = "sel busy";
       this.pin(r);
+      this.syncMovable();
       this.done(r);
     };
     const up = (u: PointerEvent) => end(u);
@@ -74,6 +143,7 @@ export class Selector {
     return { x: Math.min(x, f.x), y: Math.min(y, f.y), w: Math.abs(x - f.x), h: Math.abs(y - f.y) };
   }
   private draw(r: Rect) {
+    this.shown = r;
     const o = this.el.getBoundingClientRect();
     this.box.hidden = false;
     Object.assign(this.box.style, { left: r.x - o.left + "px", top: r.y - o.top + "px", width: r.w + "px", height: r.h + "px" });
@@ -113,10 +183,13 @@ export class Selector {
   /** Reading finished: leave a thin outline so it is clear what the translation belongs to. */
   settle() {
     if (!this.active) this.el.className = "sel done";
+    this.syncMovable();
   }
   clear() {
     cancelAnimationFrame(this.raf);
     this.anchor = undefined;
+    this.shown = undefined;
+    this.moving = false;
     this.active = false;
     this.from = undefined;
     this.el.hidden = true;

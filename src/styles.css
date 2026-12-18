@@ -63,7 +63,7 @@ h1, h2, h3, p { margin: 0; }
 .bars .top, .bars .bottom, .near-top .top, .near-bottom .bottom, .top:has(:focus-visible), .bottom:has(:focus-visible) { transform: none; visibility: visible; }
 /* Nothing may cover the page while an area is being drawn. While one is only awaited (E, a right
    click), the bars stay away from the page but still come when the pointer goes to the edge. */
-.reading:has(.sel.dragging) :is(.top, .bottom),
+.reading:has(:is(.sel.dragging, .sel.moving)) :is(.top, .bottom),
 #app:not(.near-top) .reading:has(.sel.armed) .top,
 #app:not(.near-bottom) .reading:has(.sel.armed) .bottom { visibility: hidden; transition: none; }
 .title { flex: 1; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; font-weight: 600; }
@@ -107,6 +107,11 @@ input[type="range"]:hover::-webkit-slider-thumb { background: var(--blue); }
 .sel.armed .sel-box { box-shadow: 0 0 0 200vmax #17181b59; background: none; }
 .sel.busy .sel-box { animation: pulse .7s ease-in-out infinite alternate; }
 .sel.done .sel-box { background: none; border-width: 1.5px; }
+/* Ctrl held: the finished outline can be picked up and carried to another bubble. Only the outline
+   takes the pointer, so the page around it keeps working. */
+.sel.movable .sel-box, .sel.moving .sel-box { pointer-events: auto; cursor: move; }
+.sel.movable .sel-box { background: #8fc7ee26; border-width: 2px; }
+.sel.moving .sel-box { background: #8fc7ee40; border-width: 2px; animation: none; }
 @keyframes pulse { to { background: #8fc7ee73; } }
 
 .toast { position: fixed; left: 50%; bottom: 64px; translate: -50% 0; z-index: 40; display: flex; gap: 14px; max-width: min(560px, 90vw); padding: 10px 16px; border-radius: 8px; background: var(--raise); border: 1px solid var(--line); box-shadow: 0 6px 24px #0007; }

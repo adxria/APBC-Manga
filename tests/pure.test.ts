@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boxAt, buildFrames, fitFrame, layoutStrip, looksLikeStrip, sliceRegion } from "../src/layout.ts";
+import { boxAt, buildFrames, fitFrame, layoutStrip, looksLikeStrip, moveRect, sliceRegion } from "../src/layout.ts";
 import { assemble, sentenceCase } from "../src/ocrtext.ts";
 
 const P = { w: 1000, h: 1500 }, WIDE = { w: 2000, h: 1500 };
@@ -68,4 +68,13 @@ test("tilted text keeps its line order", () => {
 test("normal case stays as it is", () => {
   assert.equal(sentenceCase("Is that Kenji?"), "Is that Kenji?");
   assert.equal(sentenceCase("WHAT?! I SAID NO, MR. SMITH."), "What?! I said no, Mr. Smith.");
+});
+
+test("moving a selection keeps its size and stays inside the reading area", () => {
+  const bounds = { left: 100, top: 50, right: 900, bottom: 650 };
+  const r = { x: 300, y: 200, w: 120, h: 80 };
+  assert.deepEqual(moveRect(r, 40, -30, bounds), { x: 340, y: 170, w: 120, h: 80 });
+  assert.deepEqual(moveRect(r, -500, -500, bounds), { x: 100, y: 50, w: 120, h: 80 });
+  assert.deepEqual(moveRect(r, 5000, 5000, bounds), { x: 780, y: 570, w: 120, h: 80 });
+  assert.deepEqual(moveRect({ x: 0, y: 0, w: 2000, h: 10 }, 30, 0, bounds), { x: 100, y: 50, w: 2000, h: 10 });
 });
