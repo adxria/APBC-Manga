@@ -20,7 +20,11 @@ export class Dock {
         iconButton("popout", "Open in a separate window", () => act.popOut()),
         iconButton("close", "Close (Esc)", () => act.close())),
       this.body, this.grip);
-    new ResizeObserver(() => this.sync()).observe(this.body);
+    // A sidebar on the right moves when the window or the reading area changes width while its
+    // own size stays the same, so the area is watched as well as the frame.
+    const watch = new ResizeObserver(() => this.sync());
+    watch.observe(this.body);
+    watch.observe(host);
     this.grip.addEventListener("pointerdown", (e) => this.drag(e));
   }
   show() {
@@ -43,6 +47,7 @@ export class Dock {
     this.el.style.width = w + "px";
     this.host.style.setProperty("--dock-l", left ? w + "px" : "0px");
     this.host.style.setProperty("--dock-r", left ? "0px" : w + "px");
+    this.sync(); // switching sides keeps the size, so no observer would notice
   }
   /** The Google page's place, in CSS pixels of the window. */
   area(): Rect {
