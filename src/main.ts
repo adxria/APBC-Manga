@@ -305,7 +305,10 @@ onSettings((s) => {
   quality = settings.look.quality;
   hintKey();
   sidebarState();
-  if (s === "ocr") dock.layout();
+  if (s === "ocr") {
+    placeChanged();
+    dock.layout();
+  }
 });
 function sidebarState() {
   const on = settings.ocr.show === "dock";
@@ -384,10 +387,18 @@ async function showTranslation() {
   if (!wanted) return void api.translatorHide();
   if (mine === showing) translated = o.show !== "browser";
 }
-/** Sidebar or window: switch and move the open translation there. */
+/** Sidebar or window: switch, and the open translation moves there (see placeChanged). */
 function switchView(to: "dock" | "popup") {
   setSetting("ocr", "show", to);
-  if (translated && lastText) void showTranslation().catch((e) => toast(message(e)));
+}
+/** T, the buttons and the Settings panel all change the same setting; this follows it. */
+let place = settings.ocr.show;
+function placeChanged() {
+  if (settings.ocr.show === place) return;
+  place = settings.ocr.show;
+  if (!translated || !lastText) return;
+  if (place === "browser") hideTranslation();
+  else void showTranslation().catch((e) => toast(message(e)));
 }
 function hideTranslation() {
   closed(translated || dock.open || wanted);
@@ -509,6 +520,7 @@ async function start() {
   app.classList.toggle("no-corner", !settings.look.pageNumber);
   quality = settings.look.quality;
   warmDark = settings.ocr.dark;
+  place = settings.ocr.show;
   sidebarState();
   hintKey();
   home.recent();
