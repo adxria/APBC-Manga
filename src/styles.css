@@ -60,8 +60,11 @@ h1, h2, h3, p { margin: 0; }
 .top { top: 0; transform: translateY(-100%); border-bottom: 1px solid #0006; }
 .bottom { bottom: 0; left: var(--dock-l, 0px); right: var(--dock-r, 0px); transform: translateY(100%); border-top: 1px solid #0006; gap: 8px; }
 .bars .top, .bars .bottom, .near-top .top, .near-bottom .bottom, .top:focus-within, .bottom:focus-within { transform: none; visibility: visible; }
-/* Nothing may cover the page while an area is being chosen. */
-.reading:has(.sel.armed) :is(.top, .bottom) { visibility: hidden; transition: none; }
+/* Nothing may cover the page while an area is being drawn. While one is only awaited (E, a right
+   click), the bars stay away from the page but still come when the pointer goes to the edge. */
+.reading:has(.sel.dragging) :is(.top, .bottom),
+#app:not(.near-top) .reading:has(.sel.armed) .top,
+#app:not(.near-bottom) .reading:has(.sel.armed) .bottom { visibility: hidden; transition: none; }
 .title { flex: 1; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; font-weight: 600; }
 .ib { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 34px; height: 34px; border-radius: 6px; color: var(--mute); padding: 0 8px; }
 .ib:hover:not(:disabled) { background: var(--raise); color: var(--text); }

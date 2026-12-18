@@ -230,6 +230,44 @@ fn focus_reader(app: &AppHandle) {
     }
 }
 
+/// WebView2 gives a page the keyboard whenever it navigates, and Google then puts the caret in
+/// its text box, so the reader's keys (H, T, E…) would be typed into Google. Only a click may
+/// move the keyboard there: when the page gets the focus with no mouse button down, the focus
+/// goes straight back to the reader.
+#[cfg(windows)]
+fn keep_keyboard(app: &AppHandle, pw: tauri::webview::PlatformWebview) {
+    use windows_sys::Win32::{
+        System::Threading::GetCurrentProcessId,
+        UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
+            WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+        },
+    };
+    let app = app.clone();
+    let handler = webview2_com::FocusChangedEventHandler::create(Box::new(move |_, _| {
+        // SAFETY: plain Win32 queries without pointers kept beyond the call.
+        let clicked = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|&k| unsafe { GetAsyncKeyState(k as i32) } < 0);
+        let ours = unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+            pid == GetCurrentProcessId()
+        };
+        // Another program in front: the user is elsewhere, nothing to give back.
+        if !clicked && ours {
+            let app = app.clone();
+            // Not from inside WebView2's callback: let it finish moving the focus first.
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                focus_reader(&app);
+            });
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: the controller is alive for the duration of the call; WebView2 keeps the handler.
+    let _ = unsafe { pw.controller().add_GotFocus(&handler, &mut token) };
+}
+
 // ---------------------------------------------------------------- creating the pages
 
 /// Never call these from the UI thread: on Windows creating a webview there deadlocks.
@@ -261,6 +299,11 @@ fn popup(app: &AppHandle, url: &str, dark: bool) -> Result<(WebviewWindow, bool)
         .parent(&main)
         .and_then(|b| b.build())
         .map_err(|e| format!("The translation window did not open: {e}"))?;
+    #[cfg(windows)]
+    {
+        let app = app.clone();
+        let _ = w.with_webview(move |pw| keep_keyboard(&app, pw));
+    }
     Ok((w, true))
 }
 
@@ -284,6 +327,11 @@ fn dock(app: &AppHandle, url: &str, dark: bool, a: Rect) -> Result<(Webview, boo
     let v = win
         .add_child(b, LogicalPosition::new(a.x, a.y), LogicalSize::new(a.w.max(1.0), a.h.max(1.0)))
         .map_err(|e| format!("The sidebar did not open: {e}"))?;
+    #[cfg(windows)]
+    {
+        let app = app.clone();
+        let _ = v.with_webview(move |pw| keep_keyboard(&app, pw));
+    }
     Ok((v, true))
 }
 

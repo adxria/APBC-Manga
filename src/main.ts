@@ -241,7 +241,12 @@ window.addEventListener("pointermove", (e) => {
   app.classList.toggle("near-bottom", r.bottom - e.clientY < 44);
 });
 let idleTimer = 0;
-document.addEventListener("pointerleave", () => app.classList.remove("near-top", "near-bottom"));
+// Over the sidebar's Google page (a native view) this page gets no pointer events at all: leaving
+// for it, or for another window, must not leave the bars stuck open.
+const away = () => app.classList.remove("near-top", "near-bottom");
+document.documentElement.addEventListener("mouseleave", away);
+window.addEventListener("mouseout", (e) => !e.relatedTarget && away());
+window.addEventListener("blur", away);
 
 range.addEventListener("input", () => reader.goto(+range.value));
 range.addEventListener("change", () => reader.el.focus());
