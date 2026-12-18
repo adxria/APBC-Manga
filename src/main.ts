@@ -491,8 +491,9 @@ window.addEventListener("mousedown", (e) => {
 window.addEventListener("mouseup", (e) => e.button >= 3 && e.preventDefault());
 // The right button selects. WebView2's own menu is switched off on the Rust side as well, and if
 // only the menu event arrives (no pointerdown for the right button), a right click still arms.
+// Windows sends the menu event after the release, which can come long after the press of a slow drag.
 let rightDown = -1e9;
-window.addEventListener("pointerdown", (e) => e.button === 2 && (rightDown = performance.now()), true);
+for (const t of ["pointerdown", "pointerup"] as const) window.addEventListener(t, (e) => e.button === 2 && (rightDown = performance.now()), true);
 window.addEventListener("contextmenu", (e) => {
   const t = e.target;
   if (t instanceof Element && t.closest("input, textarea, select")) return;
