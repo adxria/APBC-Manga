@@ -33,26 +33,40 @@ export class Selector {
     e.preventDefault();
     const button = e.button;
     this.from = { x: e.clientX, y: e.clientY };
-    this.el.setPointerCapture(e.pointerId);
-    const move = (m: PointerEvent) => this.draw(this.rectTo(m));
-    const up = (u: PointerEvent) => {
+    try {
+      this.el.setPointerCapture(e.pointerId);
+    } catch {
+      // The pointer is already gone: the drag ends with the next event.
+    }
+    this.el.classList.add("dragging");
+    let last = e;
+    const move = (m: PointerEvent) => this.draw(this.rectTo((last = m)));
+    // `u` is null when the capture was taken away without a button release (a menu, another
+    // window): the drag then ends where the pointer was last seen instead of hanging forever.
+    const end = (u: PointerEvent | null) => {
       this.el.removeEventListener("pointermove", move);
       this.el.removeEventListener("pointerup", up);
       this.el.removeEventListener("pointercancel", up);
+      this.el.removeEventListener("lostpointercapture", lost);
+      this.el.classList.remove("dragging");
       if (!this.from) return; // cancelled with Esc
-      const r = this.rectTo(u);
+      const r = this.rectTo(u ?? last);
       this.from = undefined;
+      const ok = u?.type !== "pointercancel";
       // A right click without dragging works like the key: the next left drag selects.
-      if (u.type === "pointerup" && button === 2 && r.w < 8 && r.h < 8) return this.arm();
-      if (u.type !== "pointerup" || r.w < 8 || r.h < 8) return this.clear();
+      if (ok && button === 2 && r.w < 8 && r.h < 8) return this.arm();
+      if (!ok || r.w < 8 || r.h < 8) return this.clear();
       this.active = false;
       this.el.className = "sel busy";
       this.pin(r);
       this.done(r);
     };
+    const up = (u: PointerEvent) => end(u);
+    const lost = () => end(null);
     this.el.addEventListener("pointermove", move);
     this.el.addEventListener("pointerup", up);
     this.el.addEventListener("pointercancel", up);
+    this.el.addEventListener("lostpointercapture", lost);
   }
   private rectTo(e: PointerEvent): Rect {
     const b = this.host.getBoundingClientRect(), f = this.from!;

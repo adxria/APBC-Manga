@@ -291,6 +291,8 @@ fn main() {
             app.manage(translator::Translator::default());
             // The UI shows the window when it is ready; never leave it invisible if that fails.
             let w = app.get_webview_window("main").ok_or("no window")?;
+            #[cfg(windows)]
+            no_context_menu(&w);
             std::thread::spawn(move || {
                 book::clean_temp();
                 std::thread::sleep(Duration::from_secs(4));
@@ -321,6 +323,21 @@ fn main() {
     if let Err(e) = app {
         alert(&format!("APBCmanga failed to start: {e}"));
     }
+}
+
+/// The right button selects text on the page, so WebView2's own menu (Back, Refresh, Print…)
+/// must never open in the reader, even if the page does not cancel the event in time.
+#[cfg(windows)]
+fn no_context_menu(w: &tauri::WebviewWindow) {
+    let w = w.clone();
+    // From another thread the call waits in the event loop's queue instead of running inside setup.
+    std::thread::spawn(move || {
+        let _ = w.with_webview(|pw| unsafe {
+            if let Ok(s) = pw.controller().CoreWebView2().and_then(|c| c.Settings()) {
+                let _ = s.SetAreDefaultContextMenusEnabled(false);
+            }
+        });
+    });
 }
 
 #[cfg(windows)]

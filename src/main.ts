@@ -435,7 +435,17 @@ window.addEventListener("mousedown", (e) => {
 });
 // Side buttons would otherwise navigate the page away.
 window.addEventListener("mouseup", (e) => e.button >= 3 && e.preventDefault());
-window.addEventListener("contextmenu", (e) => (e.target as HTMLElement).matches("input") || e.preventDefault());
+// The right button selects. WebView2's own menu is switched off on the Rust side as well, and if
+// only the menu event arrives (no pointerdown for the right button), a right click still arms.
+let rightDown = -1e9;
+window.addEventListener("pointerdown", (e) => e.button === 2 && (rightDown = performance.now()), true);
+window.addEventListener("contextmenu", (e) => {
+  const t = e.target;
+  if (t instanceof Element && t.closest("input, textarea, select")) return;
+  e.preventDefault();
+  const onPage = t instanceof Node && (reader.el.contains(t) || selector.el.contains(t));
+  if (onPage && performance.now() - rightDown > 1500 && settings.ocr.rightDrag && reader.book && !selector.active) selector.arm();
+});
 reader.el.addEventListener("pointerdown", (e) => {
   if (e.button !== 2 || !settings.ocr.rightDrag || !reader.book) return;
   selector.begin(e);
