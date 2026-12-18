@@ -549,7 +549,8 @@ export class Reader {
       if (!s) return;
       const line = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? s.clientHeight : 1;
       const dy = e.deltaY * line, dx = e.deltaX * line, d = dy > 0 ? 1 : -1;
-      if (Math.abs(dx) > Math.abs(dy) && s.scrollWidth > s.clientWidth + 1) return; // sideways pan
+      // Sideways pan: a tilted wheel or a touchpad, and Shift+wheel, are scrolled by the browser.
+      if ((Math.abs(dx) > Math.abs(dy) || (e.shiftKey && !dx)) && s.scrollWidth > s.clientWidth + 1) return;
       const free = (this.isStrip || f.wheel !== "flip") && dy !== 0 && this.canScroll(s, d);
       if (free) {
         scrolledAt = now;
