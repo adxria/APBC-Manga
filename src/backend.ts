@@ -43,6 +43,10 @@ export const api = {
   loadState: (name: string) => call<string | null>("load_state", { name }),
   saveState: (name: string, json: string) => call<void>("save_state", { name, json }),
   saveCover: (key: string, data: Uint8Array) => call<void>("save_cover", { key, data: Array.from(data) }),
+  /** Which of these files and folders are still there. */
+  exists: (paths: string[]) => call<boolean[]>("exists", { paths }),
+  /** Shows the file or folder selected in Explorer. */
+  reveal: (path: string) => call<void>("reveal", { path }),
   ocrStatus: () => call<OcrStatus>("ocr_status"),
   ocrWarm: (engine: string) => call<void>("ocr_warm", { engine }),
   screenaiDownload: () => call<string>("screenai_download"),

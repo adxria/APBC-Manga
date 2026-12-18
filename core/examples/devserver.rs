@@ -59,6 +59,8 @@ fn handle(url: &str, m: &Method, body: &[u8], lib: &book::Library, store: &Store
             "book_sizes" => lib.get(id).map(|b| json!(b.sizes())),
             "list_dir" => shelf::list(Path::new(&s("path"))).map(|o| json!(o)),
             "siblings" => Ok(json!(shelf::siblings(Path::new(&s("path"))))),
+            "exists" => Ok(json!(v["paths"].as_array().map(|a| a.iter().map(|p| Path::new(p.as_str().unwrap_or("")).exists()).collect::<Vec<_>>()).unwrap_or_default())),
+            "reveal" => Ok(Value::Null),
             "load_state" => Ok(json!(store.load(&s("name")))),
             "save_state" => store.save(&s("name"), &s("json")).map(|_| Value::Null),
             "save_cover" => {

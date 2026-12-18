@@ -79,6 +79,28 @@ async fn list_dir(path: String) -> Res<Vec<shelf::Entry>> {
 async fn siblings(path: String) -> Res<Vec<shelf::Entry>> {
     bg(move || Ok(shelf::siblings(Path::new(&path)))).await
 }
+/// The library marks books whose file has been moved or deleted.
+#[tauri::command]
+async fn exists(paths: Vec<String>) -> Res<Vec<bool>> {
+    bg(move || Ok(paths.iter().map(|p| Path::new(p).exists()).collect())).await
+}
+/// Explorer with the file or folder selected.
+#[tauri::command]
+fn reveal(path: String) -> Res<()> {
+    let p = Path::new(&path);
+    if !p.exists() {
+        return Err("This file or folder is no longer there".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer wants the quotes around the path only, after "/select,".
+        Command::new("explorer").raw_arg(format!("/select,\"{}\"", p.display())).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    Command::new("xdg-open").arg(p.parent().unwrap_or(p)).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
 
 // ---------------------------------------------------------------- small files
 
@@ -316,7 +338,7 @@ fn main() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
-            startup_path, inspect, open_book, close_book, book_sizes, read_range, list_dir, siblings, load_state, save_state, save_cover,
+            startup_path, inspect, open_book, close_book, book_sizes, read_range, list_dir, siblings, exists, reveal, load_state, save_state, save_cover,
             ocr, ocr_status, ocr_warm, screenai_download, translator::translate, translator::translator_warm, translator::translator_hide, translator::translator_area
         ])
         .run(tauri::generate_context!());
