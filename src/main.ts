@@ -488,10 +488,12 @@ reader.el.addEventListener("pointerdown", (e) => {
   if (e.button !== 2 || !settings.ocr.rightDrag || !reader.book) return;
   selector.begin(e);
 });
+// While a selection is awaited its overlay lies over the page: scrolling and zooming still work.
+selector.el.addEventListener("wheel", (e) => reader.wheel(e), { passive: false });
 window.addEventListener("wheel", (e) => {
   if (!e.ctrlKey) return;
   e.preventDefault();
-  if (reader.book && reader.el.contains(e.target as Node)) zoom(Math.exp(-Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 100) * 0.0016), { x: e.clientX, y: e.clientY });
+  if (reader.book && (reader.el.contains(e.target as Node) || selector.el.contains(e.target as Node))) zoom(Math.exp(-Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 100) * 0.0016), { x: e.clientX, y: e.clientY });
 }, { passive: false });
 
 // ------------------------------------------------------------ start

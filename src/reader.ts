@@ -526,9 +526,12 @@ export class Reader {
 
   // ---------------------------------------------------------- mouse
 
+  /** The wheel over the page; also called for wheel events over the selection overlay. */
+  wheel: (e: WheelEvent) => void = () => {};
+
   private bindMouse() {
     let wheelAt = 0, scrolledAt = 0, sum = 0, locked = false;
-    this.el.addEventListener("wheel", (e) => {
+    this.wheel = (e) => {
       if (!this.book || e.ctrlKey) return; // Ctrl+wheel is zoom, handled by the window
       const f = settings.flip, now = performance.now(), quiet = now - wheelAt > 160;
       wheelAt = now;
@@ -560,7 +563,8 @@ export class Reader {
       sum = 0;
       locked = true;
       this.isStrip ? this.on.edge(d) : this.turn(d);
-    }, { passive: false });
+    };
+    this.el.addEventListener("wheel", (e) => this.wheel(e), { passive: false });
 
     // Drag to pan, click to turn.
     this.el.addEventListener("pointerdown", (e) => {
