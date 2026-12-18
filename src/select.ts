@@ -120,6 +120,8 @@ export class Selector {
     this.active = false;
     this.from = undefined;
     this.el.hidden = true;
+    // The class too: a hidden but still "armed" overlay keeps the bars hidden (styles.css).
+    this.el.className = "sel";
     this.box.hidden = true;
   }
 }
