@@ -29,7 +29,8 @@ export class Reader {
   private frame = 0;
   private at: Slice = { page: 0, part: 0 };
   private stages = new Map<number, Stage>();
-  private strip?: { el: HTMLElement; inner: HTMLElement; rects: Rect[]; boxes: Map<number, PageBox>; foot: HTMLElement };
+  /** `cw`: the view width the strip was last laid out for. */
+  private strip?: { el: HTMLElement; inner: HTMLElement; rects: Rect[]; boxes: Map<number, PageBox>; foot: HTMLElement; cw: number };
   private size: Size = { w: 1, h: 1 };
   private running: Animation[] = [];
   private relayoutTimer = 0;
@@ -248,8 +249,15 @@ export class Reader {
   }
   private keepPlace(f: () => void) {
     const s = this.strip, at = s ? this.stripAnchor() : null;
+    // A zoomed page keeps the point in the middle of the view, e.g. when the sidebar opens.
+    const st = s ? undefined : this.stages.get(this.frame);
+    // The view has already changed size when this runs: its middle is taken from the old size.
+    const mid = st && this.zoom !== 1 ? middleOf(st, this.size) : null;
     f();
     if (at && this.strip) this.strip.el.scrollTop = this.yOf(at);
+    const now = mid && this.stages.get(this.frame);
+    const b = now && now.boxes.find((x) => x.el.dataset.key === mid.key);
+    if (now && b) now.el.scrollTo({ left: b.rect.x + b.rect.w * mid.fx - now.el.clientWidth / 2, top: b.rect.y + b.rect.h * mid.fy - now.el.clientHeight / 2, behavior: "instant" });
   }
   private clear() {
     this.stopGlide();
@@ -397,7 +405,7 @@ export class Reader {
       foot.className = "strip-foot";
       el.append(inner, foot);
       this.el.append(el);
-      s = this.strip = { el, inner, rects: [], boxes: new Map(), foot };
+      s = this.strip = { el, inner, rects: [], boxes: new Map(), foot, cw: 0 };
       el.addEventListener("scroll", () => this.stripScrolled(), { passive: true });
     }
     const first = !s.rects.length, anchor = first ? { page: this.at.page, f: 0 } : this.stripAnchor();
@@ -406,7 +414,9 @@ export class Reader {
     const margin = this.zoom === 1 ? 0 : Math.round(cw / 2);
     const r = layoutStrip(this.pages, { w: cw, h: this.size.h }, { percent: v.stripPercent, maxPx: 0, gap: v.stripGap, upscale: v.upscale, dpr: devicePixelRatio, zoom: this.zoom, margin });
     // Keep the same column in the middle when the strip changes width; a new strip starts centred.
-    const cx = first ? 0.5 : (s.el.scrollLeft + cw / 2) / Math.max(1, s.inner.offsetWidth);
+    // The view may already be resized: its old middle is where the old width puts it.
+    const cx = first ? 0.5 : (s.el.scrollLeft + (s.cw || cw) / 2) / Math.max(1, s.inner.offsetWidth);
+    s.cw = cw;
     s.rects = r.boxes;
     s.inner.style.height = r.height + "px";
     s.inner.style.width = r.width + "px";
@@ -614,6 +624,11 @@ export class Reader {
   }
 }
 
+/** The page point in the middle of a stage's view, as a fraction of its first page. */
+function middleOf(st: Stage, view: Size) {
+  const b = st.boxes[0], x = st.el.scrollLeft + view.w / 2, y = st.el.scrollTop + view.h / 2;
+  return { key: b.el.dataset.key!, fx: (x - b.rect.x) / b.rect.w, fy: (y - b.rect.y) / b.rect.h };
+}
 const inside = (r: DOMRect, p: { x: number; y: number }) => p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
 const sameSlices = (b: PageBox[], f: Frame) => b.length === f.length && b.every((x, i) => x.slice.page === f[i].page && x.slice.part === f[i].part);
 
