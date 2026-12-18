@@ -26,7 +26,7 @@ export class Renderer {
           return createImageBitmap(await r.blob());
         });
         drawn.then(
-          (bitmap) => id === this.bookId && this.send({ t: "bitmap", page: m.page, bitmap }, [bitmap]),
+          (bitmap) => (id === this.bookId ? this.send({ t: "bitmap", page: m.page, bitmap }, [bitmap]) : bitmap.close()),
           (err) => id === this.bookId && this.send({ t: "bitmap", page: m.page, bitmap: null, error: String(err?.message ?? err) }),
         );
         return;
@@ -44,6 +44,8 @@ export class Renderer {
   setBook(b: BookInfo, external?: PageSource) {
     this.external = external;
     this.bookId = b.id;
+    // Tiles and crops of the old book will not be answered: settle them instead of leaving them hanging.
+    for (const w of this.waiting.values()) w.no(new Error("The book was closed"));
     this.waiting.clear();
     this.send({ t: "book", base: mangaBase, id: b.id, external: !!external });
   }

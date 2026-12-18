@@ -134,6 +134,9 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   if (m.t === "book") {
     book = m;
     queue.length = 0;
+    // Pages the window was asked to draw for the old book will never come: a job waiting for one
+    // would keep its slot of the queue for good, and four of them stop all drawing.
+    for (const w of waiting.values()) w.no(new Error("the book was closed"));
     waiting.clear();
     for (const [k, s] of [...cache]) s.users ? cache.delete(k) : drop(k, s);
   } else if (m.t === "tile") {
