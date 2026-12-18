@@ -33,6 +33,11 @@ const ICONS: Record<string, string> = {
   folder: "M1.500 3.500h4.500l1.500 2h7v7.500h-13z",
   prev: "M10 3 5 8l5 5",
   next: "M6 3l5 5-5 5",
+  more: "M3.500 8h.01M8 8h.01M12.500 8h.01",
+  search: "M7 12.500a5.500 5.500 0 1 0 0-11 5.500 5.500 0 0 0 0 11ZM11 11l3.500 3.500",
+  check: "M3 8.500 6.500 12 13 4.500",
+  plus: "M8 3v10M3 8h10",
+  play: "M5 3v10l8-5z",
 };
 export function icon(name: keyof typeof ICONS | string) {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");

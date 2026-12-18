@@ -105,8 +105,44 @@ export function remember(item: HistoryItem) {
   historyTimer = window.setTimeout(flushHistory, 600);
 }
 export function forget(path: string) {
-  history = history.filter((h) => h.path !== path);
+  forgetWhere((h) => h.path === path);
+}
+/** Removes the matching books and returns them, so that the removal can be undone. */
+export function forgetWhere(match: (h: HistoryItem) => boolean): HistoryItem[] {
+  const gone = history.filter(match);
+  history = history.filter((h) => !match(h));
   void flushHistory();
+  return gone;
+}
+/** Puts removed books back where their reading time places them. */
+export function restore(items: HistoryItem[]) {
+  const paths = new Set(items.map((x) => x.path));
+  history = [...history.filter((h) => !paths.has(h.path)), ...items].sort((a, b) => b.ts - a.ts);
+  void flushHistory();
+}
+/** Changes a book in place, without moving it to the top as reading does. */
+export function patchItem(path: string, patch: Partial<HistoryItem>) {
+  const x = recall(path);
+  if (!x) return;
+  Object.assign(x, patch);
+  void flushHistory();
+}
+
+// ------------------------------------------------------------ library folders
+
+/** Folders added to the library; the files in them are never touched. */
+export let shelves: string[] = [];
+export async function loadShelves() {
+  try {
+    const v = JSON.parse((await api.loadState("library")) ?? "[]");
+    shelves = Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch (e) {
+    console.error("library", e);
+  }
+}
+export function setShelves(list: string[]) {
+  shelves = [...new Set(list)];
+  void api.saveState("library", JSON.stringify(shelves)).catch(console.error);
 }
 export function flushHistory() {
   clearTimeout(historyTimer);

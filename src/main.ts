@@ -8,7 +8,7 @@ import { FIT_NAMES, MODE_NAMES, Panel, recording } from "./panel.ts";
 import type { PageSource } from "./renderer.ts";
 import { Reader } from "./reader.ts";
 import { Selector } from "./select.ts";
-import { flushHistory, flushSettings, loadHistory, loadSettings, onSettings, recall, recallView, remember, setSetting, settings, type Mode, type ViewSettings } from "./settings.ts";
+import { flushHistory, flushSettings, loadHistory, loadSettings, loadShelves, onSettings, recall, recallView, remember, setSetting, settings, type Mode, type ViewSettings } from "./settings.ts";
 import { h, icon, iconButton, message, toast } from "./ui.ts";
 
 const app = document.getElementById("app")!;
@@ -516,7 +516,7 @@ window.addEventListener("wheel", (e) => {
 // ------------------------------------------------------------ start
 
 async function start() {
-  await Promise.all([loadSettings(), loadHistory()]);
+  await Promise.all([loadSettings(), loadHistory(), loadShelves()]);
   document.documentElement.style.setProperty("--bg", settings.look.bg);
   app.classList.toggle("no-corner", !settings.look.pageNumber);
   quality = settings.look.quality;

@@ -25,6 +25,17 @@ speech bubble, and the text is recognized and opened in Google Translate right n
   on to the next chapter in the same folder.
 - Background colour, brightness, contrast, warm tone, grayscale and invert.
 
+**Library**
+- The start screen picks up where you stopped: the last book with its cover, the other books
+  in progress, and everything read so far grouped by series (a folder of chapters), with
+  search (`Ctrl+F` or `/`), filters for books in progress and finished ones, and sorting.
+- A folder shows its chapters with what is read, in progress and new, and a button for the
+  next chapter. Folders can be added to the library to keep them one click away.
+- Every book has a menu (the `⋯` button, a right click or the menu key): read from the start,
+  mark as read or unread, show in Explorer, remove from the library (`Delete`, with Undo).
+  Removing only forgets the reading history; files on disk are never deleted.
+- Books that were moved or deleted are marked "Not found" and can all be removed at once.
+
 **Translation**
 - `E` or a right click to start a selection, or drag with the right button to select at once.
   The next selection can be made right away: the open translation is simply replaced. The
