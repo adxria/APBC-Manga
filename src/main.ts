@@ -254,6 +254,11 @@ document.documentElement.addEventListener("mouseleave", away);
 window.addEventListener("mouseout", (e) => !e.relatedTarget && away());
 window.addEventListener("blur", away);
 
+// A button clicked with the mouse gives the keyboard back to the page at once. Otherwise it keeps
+// the focus: Space and Enter press it again instead of scrolling, and its bar stays open.
+readerView.addEventListener("click", (e) => {
+  if (e.detail > 0 && e.target instanceof Element && e.target.closest(".top button, .bottom button, .dock button")) reader.el.focus();
+});
 range.addEventListener("input", () => reader.goto(+range.value));
 range.addEventListener("change", () => reader.el.focus());
 pageInput.addEventListener("focus", () => pageInput.select());

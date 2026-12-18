@@ -59,7 +59,8 @@ h1, h2, h3, p { margin: 0; }
 .top, .bottom { position: absolute; left: 0; right: 0; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 0 8px; height: var(--top-h); background: #1c1e21f2; transition: transform .16s ease-out, visibility .16s; visibility: hidden; }
 .top { top: 0; transform: translateY(-100%); border-bottom: 1px solid #0006; }
 .bottom { bottom: 0; left: var(--dock-l, 0px); right: var(--dock-r, 0px); transform: translateY(100%); border-top: 1px solid #0006; gap: 8px; }
-.bars .top, .bars .bottom, .near-top .top, .near-bottom .bottom, .top:focus-within, .bottom:focus-within { transform: none; visibility: visible; }
+/* Keyboard focus in a bar keeps it open; a button clicked with the mouse does not (see main.ts). */
+.bars .top, .bars .bottom, .near-top .top, .near-bottom .bottom, .top:has(:focus-visible), .bottom:has(:focus-visible) { transform: none; visibility: visible; }
 /* Nothing may cover the page while an area is being drawn. While one is only awaited (E, a right
    click), the bars stay away from the page but still come when the pointer goes to the edge. */
 .reading:has(.sel.dragging) :is(.top, .bottom),
