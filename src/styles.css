@@ -104,6 +104,8 @@ input[type="range"]:hover::-webkit-slider-thumb { background: var(--blue); }
 .sel { position: absolute; inset: 0 var(--dock-r, 0px) 0 var(--dock-l, 0px); z-index: 4; pointer-events: none; overflow: hidden; }
 .sel.armed { pointer-events: auto; cursor: crosshair; box-shadow: inset 0 0 0 2px var(--blue); }
 .sel-box { position: absolute; border: 2px solid #2d8fd0; background: #8fc7ee26; }
+/* Ctrl held while drawing: the whole box moves instead of resizing. */
+.sel.armed.carrying { cursor: move; }
 .sel.armed .sel-box { box-shadow: 0 0 0 200vmax #17181b59; background: none; }
 .sel.busy .sel-box { animation: pulse .7s ease-in-out infinite alternate; }
 .sel.done .sel-box { background: none; border-width: 1.5px; }
