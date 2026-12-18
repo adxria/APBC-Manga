@@ -202,8 +202,14 @@ function moved() {
   if (key !== lastPlace) {
     lastPlace = key;
     edgeArmed = undefined;
-    if (settings.ocr.autoHide && settings.ocr.show === "popup") hideTranslation();
-    else selector.clear();
+    // Scrolling the strip past a page is not turning it: there the outline stays on its page and
+    // scrolls away with it, and a translation stays open.
+    if (!reader.isStrip) {
+      const armed = selector.active;
+      if (settings.ocr.autoHide && settings.ocr.show === "popup") hideTranslation();
+      else selector.clear();
+      if (armed) selector.arm(); // E pressed before turning still means "select on this page"
+    }
   }
   if (reader.isStrip && reader.stripFoot && !reader.stripFoot.childElementCount) foot();
   const old = recall(b.path);
@@ -276,8 +282,9 @@ function setView(v: Partial<ViewSettings>) {
   reader.view = { mode, dir, fit };
   const item = recall(b.path);
   if (item) remember({ ...item, view: { mode, dir, fit } });
+  // The translation stays: the outline follows its page into the new layout, and a change of
+  // the pages on screen is handled like a page turn by moved().
   dirChanged ? reader.redraw() : reader.relayout();
-  hideTranslation();
   panel.refresh();
 }
 onSettings((s) => {
