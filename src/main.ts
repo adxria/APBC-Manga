@@ -339,18 +339,38 @@ async function translateArea(sel: Rect) {
     toast(message(e), undefined, 7000);
   }
 }
+/** A translation is on screen (sidebar or window). */
 let translated = false;
+/** A translation should be on screen: false from the moment it is closed, even mid-request. */
+let wanted = false;
+/** Counts requests to show, so that only the newest one decides the state. */
+let showing = 0;
 let lastText = "";
 let lastRect: Rect = { x: 0, y: 0, w: 0, h: 0 };
 /** Show (or move) the last translation in the mode chosen now. */
 async function showTranslation() {
-  const o = settings.ocr;
+  const mine = ++showing, o = settings.ocr;
+  wanted = true;
   if (o.show === "dock") {
     dock.show();
     await new Promise((r) => requestAnimationFrame(r)); // let the frame take its place first
+    if (mine !== showing) return;
   } else dock.hide();
-  await api.translate({ text: lastText, from: o.from, to: o.to, mode: o.show, rect: lastRect, width: o.width, height: o.height, dark: o.dark, area: o.show === "dock" ? dock.area() : undefined });
-  translated = o.show !== "browser";
+  try {
+    await api.translate({ text: lastText, from: o.from, to: o.to, mode: o.show, rect: lastRect, width: o.width, height: o.height, dark: o.dark, area: o.show === "dock" ? dock.area() : undefined });
+  } catch (e) {
+    // Nothing is left on screen (the Rust side hides the other place first). The caller reports
+    // the error, so the reading counter stays as it is.
+    if (mine === showing) {
+      wanted = translated = false;
+      dock.hide();
+      void api.translatorHide();
+    }
+    throw e;
+  }
+  // Closed while the page was being created: the Rust side may have shown it after the hide.
+  if (!wanted) return void api.translatorHide();
+  if (mine === showing) translated = o.show !== "browser";
 }
 /** Sidebar or window: switch and move the open translation there. */
 function switchView(to: "dock" | "popup") {
@@ -358,9 +378,15 @@ function switchView(to: "dock" | "popup") {
   if (translated && lastText) void showTranslation().catch((e) => toast(message(e)));
 }
 function hideTranslation() {
+  closed(translated || dock.open || wanted);
+}
+/** The translation is gone: closed here (`hide` asks the Rust side too) or by the user there. */
+function closed(hide: boolean) {
   reading++;
+  showing++;
+  wanted = false;
   selector.clear();
-  if (translated || dock.open) void api.translatorHide();
+  if (hide) void api.translatorHide();
   dock.hide();
   translated = false;
 }
@@ -417,7 +443,7 @@ window.addEventListener("keydown", (e) => {
   if (recording) return;
   if (e.code === "Escape") {
     if (selector.active) selector.clear();
-    else if (translated || !selector.el.hidden) hideTranslation();
+    else if (translated || dock.open || !selector.el.hidden) hideTranslation();
     else if (panel.open) panel.toggle(false);
     return;
   }
@@ -479,13 +505,10 @@ async function start() {
       if (p.type === "drop" && p.paths[0]) void open(p.paths[0]);
     });
     await listen<string>("open-path", (e) => void open(e.payload));
-    await listen("translator-closed", () => {
-      translated = false;
-      dock.hide();
-      selector.clear();
-    });
+    await listen("translator-closed", () => closed(false));
     await listen("translator-dock", () => switchView("dock"));
     await listen<string>("remote-key", (e) => {
+      if (recording) return;
       if (e.payload === "Escape") return hideTranslation();
       const a = findAction(settings.keys, e.payload);
       if (a) run(a);
