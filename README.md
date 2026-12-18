@@ -19,8 +19,8 @@ speech bubble, and the text is recognized and opened in Google Translate right n
 - Neighbouring pages are decoded in advance, so turning a page is instant. Large archives
   are read page by page and never fully unpacked into memory.
 - Fit to page, width, height or 1:1. Ctrl+wheel zooms around the cursor with no fixed limit
-  (up to 32 screen pixels per scan pixel); a zoomed page can be dragged anywhere, and one
-  click on the zoom badge (or `0`) brings back the whole page.
+  (up to 32 screen pixels per scan pixel), in every mode including the strip; a zoomed page
+  can be dragged anywhere, and one click on the zoom badge (or `0`) brings back the whole page.
 - Remembers the position in every book and the view settings for every series, and moves
   on to the next chapter in the same folder.
 - Background colour, brightness, contrast, warm tone, grayscale and invert.

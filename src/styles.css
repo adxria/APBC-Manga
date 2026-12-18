@@ -42,7 +42,7 @@ h1, h2, h3, p { margin: 0; }
 .stage.current, .stage.moving { visibility: visible; }
 .stage.moving { will-change: transform; }
 .stage.current { z-index: 1; }
-.strip { scrollbar-width: thin; scrollbar-color: #8888 transparent; }
+.strip { scrollbar-width: thin; scrollbar-color: #8888 transparent; scrollbar-gutter: stable; }
 .inner { position: relative; overflow: hidden; }
 .strip-foot { display: grid; place-items: center; min-height: 40vh; padding: 24px; }
 .page { position: absolute; background: var(--page-bg); overflow: hidden; }

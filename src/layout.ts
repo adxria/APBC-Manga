@@ -86,24 +86,36 @@ export function fitFrame(sizes: readonly Size[], view: Size, dir: Dir, o: FitOpt
   return { boxes, content };
 }
 
-export interface StripOpts { percent: number; maxPx: number; gap: number; upscale: boolean; dpr: number }
+export interface StripOpts {
+  percent: number; maxPx: number; gap: number; upscale: boolean; dpr: number;
+  /** Multiplies the width chosen by `percent`, like the zoom of single pages. */
+  zoom?: number;
+  /** Free space left and right, so that a zoomed strip can be dragged sideways. */
+  margin?: number;
+}
 
 /** Long vertical strip. Unknown sizes borrow the proportions of the known ones. */
 export function layoutStrip(pages: readonly Size[], view: Size, o: StripOpts): { boxes: Rect[]; height: number; width: number } {
   const snap = (v: number) => Math.round(v * o.dpr) / o.dpr;
   const known = pages.find((p) => p.w > 0) ?? { w: 2, h: 3 };
-  let y = 0;
-  const boxes = pages.map((p) => {
+  const zoom = o.zoom ?? 1, m = Math.max(0, o.margin ?? 0);
+  const ws = pages.map((p) => {
     const s = p.w > 0 ? p : known;
     let w = Math.min((view.w * o.percent) / 100, o.maxPx > 0 ? o.maxPx : Infinity);
     if (!o.upscale) w = Math.min(w, s.w / o.dpr);
-    w = snap(Math.max(40, w));
+    return snap(Math.max(40, w) * zoom);
+  });
+  // Pages are centred on the widest one, so that a zoomed strip stays one straight column.
+  const column = Math.max(view.w, ...ws);
+  let y = 0;
+  const boxes = pages.map((p, i) => {
+    const s = p.w > 0 ? p : known, w = ws[i];
     const h = Math.max(1 / o.dpr, snap((w * s.h) / s.w));
-    const b = { x: snap(Math.max(0, (view.w - w) / 2)), y, w, h };
+    const b = { x: snap(m + (column - w) / 2), y, w, h };
     y = snap(y + h + o.gap);
     return b;
   });
-  return { boxes, height: Math.max(0, y - o.gap), width: Math.max(view.w, ...boxes.map((b) => b.w)) };
+  return { boxes, height: Math.max(0, y - o.gap), width: column + 2 * m };
 }
 
 /** First box whose bottom is below `y`. */

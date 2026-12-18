@@ -37,6 +37,15 @@ test("strip", () => {
   assert.equal(boxAt(s.boxes, 1e9), 2);
   assert.ok(looksLikeStrip([{ w: 800, h: 9000 }, { w: 800, h: 5000 }]) && !looksLikeStrip([P, P, WIDE]));
 });
+test("zoomed strip", () => {
+  const z = layoutStrip([P, P], { w: 1000, h: 800 }, { percent: 50, maxPx: 0, gap: 0, upscale: true, dpr: 1, zoom: 3, margin: 500 });
+  // 1500 px wide pages: the column is as wide as a page, with free space on both sides.
+  assert.deepEqual(z.boxes[0], { x: 500, y: 0, w: 1500, h: 2250 });
+  assert.equal(z.width, 2500);
+  const n = layoutStrip([P, { w: 400, h: 600 }], { w: 1000, h: 800 }, { percent: 80, maxPx: 0, gap: 0, upscale: false, dpr: 1, zoom: 2, margin: 0 });
+  // Narrower pages stay centred on the widest one.
+  assert.equal(n.boxes[0].x + n.boxes[0].w / 2, n.boxes[1].x + n.boxes[1].w / 2);
+});
 
 const line = (text: string, cx: number, cy: number, w = 200, h = 30, angle = 0) => ({ text, cx, cy, w, h, angle, conf: 1 });
 const T = { dir: "rtl" as const, fixCaps: true, joinLines: true };

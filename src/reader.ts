@@ -33,6 +33,7 @@ export class Reader {
   private size: Size = { w: 1, h: 1 };
   private running: Animation[] = [];
   private relayoutTimer = 0;
+  private zoomTimer = 0;
   private glide = { el: null as HTMLElement | null, x: 0, y: 0, raf: 0 };
   private restoring = false;
 
@@ -386,7 +387,8 @@ export class Reader {
 
   // ---------------------------------------------------------- strip
 
-  private buildStrip() {
+  /** `place` sets the scroll position itself; by default the same place stays in view. */
+  private buildStrip(place?: () => void) {
     let s = this.strip;
     if (!s) {
       const el = document.createElement("div"), inner = document.createElement("div"), foot = document.createElement("div");
@@ -399,17 +401,22 @@ export class Reader {
       el.addEventListener("scroll", () => this.stripScrolled(), { passive: true });
     }
     const first = !s.rects.length, anchor = first ? { page: this.at.page, f: 0 } : this.stripAnchor();
-    const v = settings.view;
-    const r = layoutStrip(this.pages, { w: s.el.clientWidth, h: this.size.h }, { percent: v.stripPercent, maxPx: 0, gap: v.stripGap, upscale: v.upscale, dpr: devicePixelRatio });
-    // Keep the same column in the middle when a zoomed strip changes width.
-    const cx = (s.el.scrollLeft + s.el.clientWidth / 2) / Math.max(1, s.inner.offsetWidth);
+    const v = settings.view, cw = s.el.clientWidth;
+    // Zoomed in or out, the strip can be dragged sideways until its edge reaches the middle.
+    const margin = this.zoom === 1 ? 0 : Math.round(cw / 2);
+    const r = layoutStrip(this.pages, { w: cw, h: this.size.h }, { percent: v.stripPercent, maxPx: 0, gap: v.stripGap, upscale: v.upscale, dpr: devicePixelRatio, zoom: this.zoom, margin });
+    // Keep the same column in the middle when the strip changes width; a new strip starts centred.
+    const cx = first ? 0.5 : (s.el.scrollLeft + cw / 2) / Math.max(1, s.inner.offsetWidth);
     s.rects = r.boxes;
     s.inner.style.height = r.height + "px";
     s.inner.style.width = r.width + "px";
     for (const [i, b] of s.boxes) b.place(r.boxes[i]);
     this.restoring = true;
-    s.el.scrollTop = this.yOf(anchor);
-    s.el.scrollLeft = cx * r.width - s.el.clientWidth / 2;
+    if (place) place();
+    else {
+      s.el.scrollTop = this.yOf(anchor);
+      s.el.scrollLeft = cx * r.width - cw / 2;
+    }
     this.restoring = false;
     this.stripScrolled();
   }
@@ -437,7 +444,8 @@ export class Reader {
       }
       const r = s.rects[i];
       const seen = r.y < y + H && r.y + r.h > y;
-      b.show({ x: 0, y: y - H * 0.7 - r.y, w: r.w, h: H * 3 }, seen ? 0 : r.y > y ? 1 : 2);
+      // Only the visible columns: a strip zoomed far in is many tiles wide.
+      b.show({ x: s.el.scrollLeft - r.x - 300, y: y - H * 0.7 - r.y, w: s.el.clientWidth + 600, h: H * 3 }, seen ? 0 : r.y > y ? 1 : 2);
     }
     this.renderer.prefetch([to + 1, to + 2].filter((i) => i < this.pages.length));
     const page = this.atEnd ? this.pages.length - 1 : boxAt(s.rects, y + H * 0.4);
@@ -460,26 +468,32 @@ export class Reader {
 
   /** `at` is a client point that must stay under the cursor. */
   zoomBy(k: number, at?: { x: number; y: number }) {
-    const st = this.stages.get(this.frame);
-    if (this.isStrip || !st) return;
-    this.setZoom(Math.min(this.maxZoom(st), Math.max(0.1, this.zoom * k)), at);
+    if (!this.book) return;
+    this.setZoom(Math.min(this.maxZoom(), Math.max(0.1, this.zoom * k)), at);
   }
   /**
    * No fixed limit: up to 32 screen pixels for one pixel of the scan, which is far past any
    * detail the page has, and at least 8×.
    */
-  maxZoom(st = this.stages.get(this.frame)): number {
-    const b = st?.boxes[0];
+  maxZoom(): number {
+    const k = devicePixelRatio;
+    if (this.isStrip) {
+      const i = this.at.page, b = this.strip?.rects[i], p = this.pages[i];
+      return b?.w && p?.w ? Math.max(8, (32 * p.w * this.zoom) / (b.w * k)) : 8;
+    }
+    const b = this.stages.get(this.frame)?.boxes[0];
     const p = b && this.pages[b.slice.page];
     if (!b || !p?.h || !b.rect.h) return 8;
-    return Math.max(8, (32 * p.h * this.zoom) / (b.rect.h * devicePixelRatio));
+    return Math.max(8, (32 * p.h * this.zoom) / (b.rect.h * k));
   }
   setZoom(z: number, at?: { x: number; y: number }) {
+    if (!this.book) return;
+    if (Math.abs(z - 1) < 0.03) z = 1;
+    if (this.isStrip) return this.zoomStrip(z, at);
     const st = this.stages.get(this.frame);
     if (!st) return;
     this.finishFlip();
     this.stopGlide();
-    if (Math.abs(z - 1) < 0.03) z = 1;
     const r = this.el.getBoundingClientRect(), p = at ?? { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     const b = st.boxes.find((x) => inside(x.el.getBoundingClientRect(), p)) ?? st.boxes[0];
     const q = b.el.getBoundingClientRect(), fx = (p.x - q.left) / q.width, fy = (p.y - q.top) / q.height;
@@ -487,8 +501,27 @@ export class Reader {
     this.placeStage(st);
     st.el.scrollTo({ left: b.rect.x + b.rect.w * fx - (p.x - r.left), top: b.rect.y + b.rect.h * fy - (p.y - r.top), behavior: "instant" });
     this.on.moved();
-    clearTimeout(this.relayoutTimer);
-    this.relayoutTimer = window.setTimeout(() => this.ensureStages(), 110);
+    // The neighbours follow a moment later, so that a fast wheel does not lay them out every step.
+    clearTimeout(this.zoomTimer);
+    this.zoomTimer = window.setTimeout(() => this.stages.size && this.ensureStages(), 110);
+  }
+  /** The same as for pages: the point under the cursor stays where it is. */
+  private zoomStrip(z: number, at?: { x: number; y: number }) {
+    const s = this.strip;
+    if (!s?.rects.length) return;
+    this.stopGlide();
+    const r = s.el.getBoundingClientRect();
+    const vx = (at ? at.x : r.left + s.el.clientWidth / 2) - r.left, vy = (at ? at.y : r.top + s.el.clientHeight / 2) - r.top;
+    const X = s.el.scrollLeft + vx, Y = s.el.scrollTop + vy;
+    const i = boxAt(s.rects, Y), b = s.rects[i];
+    const fx = (X - b.x) / b.w, fy = (Y - b.y) / b.h;
+    this.zoom = z;
+    this.buildStrip(() => {
+      const n = s.rects[i];
+      s.el.scrollLeft = n.x + n.w * fx - vx;
+      s.el.scrollTop = n.y + n.h * fy - vy;
+    });
+    this.on.moved();
   }
 
   // ---------------------------------------------------------- mouse
@@ -535,7 +568,8 @@ export class Reader {
       const s = this.scroller;
       if (!s) return;
       const r = this.el.getBoundingClientRect();
-      if (e.clientX > r.left + this.size.w || (this.isStrip && e.clientX > s.getBoundingClientRect().left + s.clientWidth)) return; // scrollbar
+      const sr = s.getBoundingClientRect();
+      if (e.clientX > r.left + this.size.w || (this.isStrip && (e.clientX > sr.left + s.clientWidth || e.clientY > sr.top + s.clientHeight))) return; // scrollbars
       const x0 = e.clientX, y0 = e.clientY, sx = s.scrollLeft, sy = s.scrollTop;
       const can = s.scrollWidth > s.clientWidth + 1 || s.scrollHeight > s.clientHeight + 1;
       let moved = false;

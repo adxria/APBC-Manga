@@ -188,7 +188,7 @@ function moved() {
   if (document.activeElement !== pageInput) pageInput.value = reader.label;
   total.textContent = ` / ${n}`;
   corner.textContent = `${reader.label} / ${n}`;
-  const zoomed = reader.zoom !== 1 && !reader.isStrip;
+  const zoomed = reader.zoom !== 1;
   zoomChip.hidden = !zoomed;
   if (zoomed) zoomChip.textContent = `${Math.round(reader.zoom * 100)}%  ·  Reset`;
   zoomChip.title = "Back to the whole page" + (settings.keys.zoomReset[0] ? ` (${comboLabel(settings.keys.zoomReset[0])})` : "");
@@ -266,6 +266,8 @@ function setView(v: Partial<ViewSettings>) {
   }
   const { mode, dir, fit } = { ...reader.view, ...v };
   const dirChanged = dir !== reader.view.dir;
+  // Zoom multiplies the fit of one mode; in another mode or fit it would mean something else.
+  if (mode !== reader.view.mode || fit !== reader.view.fit) reader.zoom = 1;
   reader.view = { mode, dir, fit };
   const item = recall(b.path);
   if (item) remember({ ...item, view: { mode, dir, fit } });
@@ -392,7 +394,7 @@ const inReader: Partial<Record<Action, () => void>> = {
     toast(FIT_NAMES[reader.view.fit], undefined, 1200);
   },
   zoomIn: () => zoom(1.2), zoomOut: () => zoom(1 / 1.2),
-  zoomReset: () => (reader.isStrip ? setSetting("view", "stripPercent", 55) : reader.setZoom(1)),
+  zoomReset: () => reader.setZoom(1),
   goto: () => (bars(true), pageInput.focus()),
   bars: () => bars(!app.classList.contains("bars")),
 };
@@ -400,8 +402,7 @@ const anywhere: Partial<Record<Action, () => void>> = {
   settings: () => panel.toggle(), fullscreen: () => void fullscreen(), open: () => void pick(false), library,
 };
 function zoom(k: number, at?: { x: number; y: number }) {
-  if (!reader.isStrip) return reader.zoomBy(k, at);
-  setSetting("view", "stripPercent", Math.round(Math.min(400, Math.max(15, settings.view.stripPercent * k))));
+  reader.zoomBy(k, at);
 }
 function run(a: Action) {
   (anywhere[a] ?? (reader.book ? inReader[a] : undefined))?.();
