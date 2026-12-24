@@ -1,4 +1,4 @@
-# APBC Manga
+<h1 align="center">APBC Manga</h1>
 
 A manga reader for Windows for people who learn a language by reading. Press a key and click a
 speech bubble: its text is recognized and opened in Google Translate right next to the page. Click
