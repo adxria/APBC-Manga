@@ -1,6 +1,6 @@
 //! Runs the UI in an ordinary browser against the real core, without Tauri (development only).
 //! cargo run --release --example devserver -- <static dir> <port> [file to open]
-use apbc_core::{book, ocr, shelf, store::Store};
+use apbc_core::{book, ocr, shelf, store::{save_new, Store}};
 use serde_json::{json, Value};
 use std::{path::{Path, PathBuf}, sync::Arc};
 use tiny_http::{Header, Method, Response, Server};
@@ -61,12 +61,14 @@ fn handle(url: &str, m: &Method, body: &[u8], lib: &book::Library, store: &Store
             "siblings" => Ok(json!(shelf::siblings(Path::new(&s("path"))))),
             "exists" => Ok(json!(v["paths"].as_array().map(|a| a.iter().map(|p| Path::new(p.as_str().unwrap_or("")).exists()).collect::<Vec<_>>()).unwrap_or_default())),
             "reveal" => Ok(Value::Null),
-            "load_state" => Ok(json!(store.load(&s("name")))),
+            "load_state" => store.load(&s("name")).map(|x| json!(x)),
             "save_state" => store.save(&s("name"), &s("json")).map(|_| Value::Null),
             "save_cover" => {
                 let d: Vec<u8> = v["data"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as u8).collect();
                 store.save_cover(&s("key"), &d).map(|_| Value::Null)
             }
+            "remove_cover" => Ok(json!(store.remove_cover(&s("key")))),
+            "export_words" => save_new(store.dir(), "APBC Manga words", "txt", s("text").as_bytes()).map(|p| json!(p)),
             "ocr_status" => Ok(json!({"screenai": null})),
             _ => Ok(Value::Null),
         });

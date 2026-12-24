@@ -1,6 +1,7 @@
-import { api } from "./backend.ts";
-import { DEFAULT_KEYS, type Action } from "./keys.ts";
+import { DEFAULT_KEYS, yieldKeys, type Action } from "./keys.ts";
 import type { Dir, Fit } from "./layout.ts";
+import { listOf, stored } from "./stored.ts";
+import { parent } from "./ui.ts";
 
 export type Mode = "single" | "double" | "auto" | "strip";
 
@@ -22,6 +23,8 @@ export interface Settings {
   ocr: {
     engine: "auto" | "builtin" | "screenai"; rightDrag: boolean; fixCaps: boolean; joinLines: boolean; copy: boolean;
     show: "popup" | "dock" | "browser"; from: string; to: string; autoHide: boolean; dark: boolean; width: number; height: number; dockWidth: number; dockSide: "left" | "right";
+    /** Show the recognized phrase; what a word picked from it opens; speed of reading aloud, %. */
+    phrase: boolean; wordView: "translation" | "dictionary"; speed: number;
   };
   keys: Record<Action, string[]>;
 }
@@ -30,7 +33,7 @@ export const DEFAULTS: Settings = {
   view: { mode: "auto", dir: "rtl", fit: "page", coverAlone: true, splitWide: false, gap: 0, pad: 0, upscale: true, stripPercent: 55, stripGap: 0, autoStrip: true },
   look: { bg: "#17181b", quality: "sharp", brightness: 100, contrast: 100, sepia: 0, invert: false, grayscale: false, pageNumber: true },
   flip: { anim: "slide", ms: 160, zones: "sides", wheel: "scroll", wheelSpeed: 1, step: 85, autoChapter: true, ahead: 3, startAtEnd: false },
-  ocr: { engine: "auto", rightDrag: true, fixCaps: true, joinLines: true, copy: false, show: "popup", from: "en", to: "ru", autoHide: true, dark: true, width: 460, height: 400, dockWidth: 400, dockSide: "left" },
+  ocr: { engine: "auto", rightDrag: true, fixCaps: true, joinLines: true, copy: false, show: "popup", from: "en", to: "ru", autoHide: true, dark: true, width: 460, height: 400, dockWidth: 400, dockSide: "left", phrase: true, wordView: "translation", speed: 90 },
   keys: DEFAULT_KEYS,
 };
 
@@ -46,35 +49,27 @@ export function mergeInto<T>(base: T, saved: unknown): T {
 
 type Section = Exclude<keyof Settings, never>;
 const listeners = new Set<(section: Section) => void>();
-let timer = 0;
 
 export const settings: Settings = structuredClone(DEFAULTS);
 
-export async function loadSettings() {
-  try {
-    const raw = await api.loadState("settings");
-    if (raw) Object.assign(settings, mergeInto(DEFAULTS, JSON.parse(raw)));
-  } catch (e) {
-    console.error("settings", e);
-  }
-}
+const settingsFile = stored("settings", 300, () => settings);
+export const saveSettings = settingsFile.save;
+export const loadSettings = () => settingsFile.load((v) => {
+  Object.assign(settings, mergeInto(DEFAULTS, v));
+  settings.keys = yieldKeys(settings.keys, (v as Partial<Settings>).keys ?? {});
+});
 export function onSettings(f: (section: Section) => void) {
   listeners.add(f);
 }
 export function setSetting<S extends Section, K extends keyof Settings[S]>(s: S, k: K, v: Settings[S][K]) {
   settings[s][k] = v;
   listeners.forEach((f) => f(s));
-  clearTimeout(timer);
-  timer = window.setTimeout(flushSettings, 300);
+  saveSettings();
 }
 export function resetSettings() {
   Object.assign(settings, structuredClone(DEFAULTS));
   for (const s of Object.keys(DEFAULTS) as Section[]) listeners.forEach((f) => f(s));
-  flushSettings();
-}
-export function flushSettings() {
-  clearTimeout(timer);
-  return api.saveState("settings", JSON.stringify(settings)).catch(console.error);
+  saveSettings();
 }
 
 // ------------------------------------------------------------ history
@@ -84,67 +79,47 @@ export interface HistoryItem {
   view?: ViewSettings; alone?: number[];
 }
 export let history: HistoryItem[] = [];
-let historyTimer = 0;
-
-export async function loadHistory() {
-  try {
-    const v = JSON.parse((await api.loadState("history")) ?? "[]");
-    history = Array.isArray(v) ? v.filter((x) => typeof x?.path === "string" && typeof x?.page === "number") : [];
-  } catch (e) {
-    console.error("history", e);
-  }
-}
-const folder = (p: string) => p.replace(/[\\/][^\\/]*$/, "");
+/** Enough for years of reading. */
+const HISTORY = 3000;
+/** Every page turned changes it, so it is written less often; closing a book or the window does not wait. */
+const historyFile = stored("history", 3000, () => history);
+export const loadHistory = () => historyFile.load((v) => (history = listOf<HistoryItem>(v, (x) => typeof x?.path === "string" && typeof x?.page === "number")));
 export const recall = (path: string) => history.find((h) => h.path === path);
 /** A new chapter starts with the view chosen for its neighbours. */
-export const recallView = (path: string) => recall(path)?.view ?? history.find((h) => h.view && folder(h.path) === folder(path))?.view;
+export const recallView = (path: string) => recall(path)?.view ?? history.find((h) => h.view && parent(h.path) === parent(path))?.view;
 
 export function remember(item: HistoryItem) {
-  history = [item, ...history.filter((h) => h.path !== item.path)].slice(0, 300);
-  clearTimeout(historyTimer);
-  historyTimer = window.setTimeout(flushHistory, 600);
-}
-export function forget(path: string) {
-  forgetWhere((h) => h.path === path);
+  history = [item, ...history.filter((h) => h.path !== item.path)].slice(0, HISTORY);
+  historyFile.save();
 }
 /** Removes the matching books and returns them, so that the removal can be undone. */
 export function forgetWhere(match: (h: HistoryItem) => boolean): HistoryItem[] {
   const gone = history.filter(match);
   history = history.filter((h) => !match(h));
-  void flushHistory();
+  historyFile.save();
   return gone;
 }
 /** Puts removed books back where their reading time places them. */
 export function restore(items: HistoryItem[]) {
   const paths = new Set(items.map((x) => x.path));
   history = [...history.filter((h) => !paths.has(h.path)), ...items].sort((a, b) => b.ts - a.ts);
-  void flushHistory();
+  historyFile.save();
 }
 /** Changes a book in place, without moving it to the top as reading does. */
 export function patchItem(path: string, patch: Partial<HistoryItem>) {
   const x = recall(path);
   if (!x) return;
   Object.assign(x, patch);
-  void flushHistory();
+  historyFile.save();
 }
 
 // ------------------------------------------------------------ library folders
 
 /** Folders added to the library; the files in them are never touched. */
 export let shelves: string[] = [];
-export async function loadShelves() {
-  try {
-    const v = JSON.parse((await api.loadState("library")) ?? "[]");
-    shelves = Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
-  } catch (e) {
-    console.error("library", e);
-  }
-}
+const shelvesFile = stored("library", 300, () => shelves);
+export const loadShelves = () => shelvesFile.load((v) => (shelves = listOf<string>(v, (x) => typeof x === "string")));
 export function setShelves(list: string[]) {
   shelves = [...new Set(list)];
-  void api.saveState("library", JSON.stringify(shelves)).catch(console.error);
-}
-export function flushHistory() {
-  clearTimeout(historyTimer);
-  return api.saveState("history", JSON.stringify(history)).catch(console.error);
+  shelvesFile.save();
 }

@@ -1,4 +1,4 @@
-// Patched for APBCmanga: looks at the target, not at the build machine, so that the Windows
+// Patched for APBC Manga: looks at the target, not at the build machine, so that the Windows
 // program can be built on Linux; `shim` fixes header names for case-sensitive disks.
 fn main() {
     let target = |k: &str| std::env::var(format!("CARGO_CFG_TARGET_{k}")).unwrap_or_default();
@@ -63,7 +63,8 @@ fn main() {
         "qopen",
     ].iter().filter(|&&s| windows || s != "isnt").map(|&s| format!("vendor/unrar/{s}.cpp")).collect();
     let mut build = cc::Build::new();
-    if windows && gnu {
+    // Only on a case-sensitive disk: on Windows the shims would include themselves without end.
+    if windows && gnu && !cfg!(windows) {
         build.include("shim");
     }
     build

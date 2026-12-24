@@ -3,6 +3,7 @@ import { api, inTauri } from "./backend.ts";
 import { ACTION_NAMES, comboLabel, comboOf, findAction, mouseCombo, type Action } from "./keys.ts";
 import type { Dir, Fit } from "./layout.ts";
 import { onSettings, resetSettings, settings, setSetting, type Mode, type Settings, type ViewSettings } from "./settings.ts";
+import { speak } from "./speech.ts";
 import { h, icon, iconButton, message, toast } from "./ui.ts";
 
 /** Mode, direction and fit belong to the open book; the panel edits them through this. */
@@ -10,7 +11,7 @@ export interface ViewAccess { get(): ViewSettings; set(v: Partial<ViewSettings>)
 
 export const MODE_NAMES: Record<Mode, string> = { single: "Single", double: "Spread", auto: "Auto", strip: "Strip" };
 export const FIT_NAMES: Record<Fit, string> = { page: "Page", width: "Width", height: "Height", original: "1:1" };
-const LANGS: [string, string][] = [["en", "English"], ["auto", "detect"], ["ru", "Russian"], ["uk", "Ukrainian"], ["be", "Belarusian"], ["kk", "Kazakh"], ["es", "Spanish"], ["fr", "French"], ["de", "German"]];
+const LANGS: [string, string][] = [["en", "English"], ["auto", "Detect"], ["ru", "Russian"], ["uk", "Ukrainian"], ["be", "Belarusian"], ["kk", "Kazakh"], ["es", "Spanish"], ["fr", "French"], ["de", "German"]];
 
 type Tab = "view" | "flip" | "ocr" | "keys";
 
@@ -85,7 +86,7 @@ export class Panel {
         toggle("Invert", l.invert, (x) => set("look", "invert", x)),
         toggle("Page number in the corner", l.pageNumber, (x) => set("look", "pageNumber", x)),
       ),
-      h("button", { class: "link reset", onclick: () => (resetSettings(), this.view.set({ ...settings.view }), this.render()) }, "Reset everything to defaults"),
+      h("button", { class: "link start reset", onclick: () => (resetSettings(), this.view.set({ ...settings.view }), this.render()) }, "Reset everything to defaults"),
     ];
   }
   private background() {
@@ -128,11 +129,17 @@ export class Panel {
       download.hidden = !!s.screenai || !inTauri;
     }, (e) => (status.textContent = message(e)));
     return [
-      group("Selection",
-        row("Key", keyButtons("ocr", () => this.render())),
-        toggle("Select with the right mouse button", o.rightDrag, (x) => set("ocr", "rightDrag", x), "Hold the right button and draw around the text, no key needed."),
+      group("What to translate",
+        row("Key", keyButtons("ocr", () => this.render()), "Press it, then click a speech bubble or draw around the text."),
+        toggle("Translate with the right mouse button", o.rightDrag, (x) => set("ocr", "rightDrag", x), "No key needed: right-click a bubble, or hold the button and draw."),
       ),
-      group("Translation window",
+      group("Phrase and words",
+        toggle("Show the recognized phrase", o.phrase, (x) => set("ocr", "phrase", x), "Above the translation. Click a word in it to look it up, drag over several for an expression."),
+        choice("A single word opens", { translation: "Translation", dictionary: "Dictionary" }, o.wordView, (x) => (set("ocr", "wordView", x), this.render())),
+        slider("Reading aloud, speed", o.speed, 50, 150, 5, "%", (x) => set("ocr", "speed", x)),
+        h("button", { class: "link start", onclick: () => speak("Practice makes perfect.") }, "Listen to an example"),
+      ),
+      group("Google Translate",
         choice("Open in", { dock: "Sidebar", popup: "Window", browser: "Browser" }, o.show, (x) => (set("ocr", "show", x), this.render()), "T switches between the sidebar and the window. The window opens next to the first selection and then stays where you put it."),
         o.show === "popup" && toggle("Hide when I turn the page", o.autoHide, (x) => set("ocr", "autoHide", x)),
         o.show === "dock" && choice("Sidebar side", { left: "Left", right: "Right" }, o.dockSide, (x) => (set("ocr", "dockSide", x), this.render()), "Drag the sidebar's edge to change its width."),

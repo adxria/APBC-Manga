@@ -1,7 +1,7 @@
 {
   "name": "apbcmanga",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,8 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource-variable/golos-text": "^5.3.1",
+    "@fontsource/comic-neue": "^5.3.1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "pdfjs-dist": "^6.5.438"

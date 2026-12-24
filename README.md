@@ -1,9 +1,12 @@
-# APBCmanga
+# APBC Manga
 
-A fast manga reader for Windows with on-page translation. Press a key, draw a box around a
-speech bubble, and the text is recognized and opened in Google Translate right next to it.
+A manga reader for Windows for people who learn a language by reading. Press a key and click a
+speech bubble: its text is recognized and opened in Google Translate right next to the page. Click
+a word in it to look it up, save it, and review it later with the panel it came from.
 
-![Reader with the settings panel](docs/reader.png)
+![A manga page with a translated bubble; an expression picked from its phrase is translated in the sidebar](docs/reader.png)
+
+<sub>Page from *Bocchi the Rock!* vol. 1 by Aki Hamazi, English edition by Yen Press.</sub>
 
 ## Features
 
@@ -23,6 +26,7 @@ speech bubble, and the text is recognized and opened in Google Translate right n
   can be dragged anywhere, and one click on the zoom badge (or `0`) brings back the whole page.
 - Remembers the position in every book and the view settings for every series, and moves
   on to the next chapter in the same folder.
+- An overview of all pages (`P`) to jump around in a book; pages with saved words are marked.
 - Background colour, brightness, contrast, warm tone, grayscale and invert.
 
 **Library**
@@ -37,9 +41,10 @@ speech bubble, and the text is recognized and opened in Google Translate right n
 - Books that were moved or deleted are marked "Not found" and can all be removed at once.
 
 **Translation**
-- `E` or a right click to start a selection, or drag with the right button to select at once.
-  The next selection can be made right away: the open translation is simply replaced. The
-  outline stays on its page through scrolling and zooming.
+- `E`, then click a speech bubble: the text around the click is read and the bubble is found by
+  itself. Or draw around any text. With the right mouse button no key is needed: click or draw.
+  The next one can be chosen right away: the open translation is simply replaced. The outline
+  stays on its page through scrolling and zooming.
 - While you are drawing a selection (left button held), hold `Ctrl` to move the whole box
   instead of resizing it, so a box that started a little off can be put onto the bubble without
   starting over. Let go of `Ctrl` to go on resizing from the new place.
@@ -59,13 +64,25 @@ speech bubble, and the text is recognized and opened in Google Translate right n
 - Optional dark theme for the translation window: Google's own dark scheme when the page
   provides one, otherwise a lightweight inverting filter in the spirit of Dark Reader.
 
+**Learning**
+- The recognized phrase is shown as a speech bubble above the translation. Click a word to look it
+  up (as a translation or in Google's dictionary), or drag over several for an expression.
+- `L` reads the phrase or the word aloud with a voice installed in Windows, at the speed you choose.
+- The star (`Q`) saves it to **Words** with its translation, the sentence, a picture of the bubble
+  and a link back to the page.
+- Words come back for review after 1, 3, 7, 14, 30, 90 and 180 days while you remember them, and
+  from the beginning when you do not. Everything translated lately is listed there too.
+- "Export to Anki" writes a text file to Downloads that Anki imports as it is.
+
 Every key and mouse button can be reassigned in Settings → Keys.
 
 ## Default keys
 
 | Action | Key |
 |---|---|
-| Select and translate | `E` or right click, then drag; or drag with the right button |
+| Translate a bubble or an area | `E`, then click or drag; or the right button alone |
+| Read aloud, save to Words | `L`, `Q` |
+| Words, all pages of the book | `N`, `P` |
 | Move the box while drawing it | Hold `Ctrl` with the mouse button down |
 | Translation in the sidebar / in a window | `T` |
 | Turn pages | `←` `→`, `A` `D`, `Page Up` `Page Down`, mouse wheel, click on the page edges |
@@ -79,7 +96,7 @@ Every key and mouse button can be reassigned in Settings → Keys.
 
 ## Install
 
-Download `APBCmanga.exe` and `WebView2Loader.dll` from Releases, keep them in the same
+Download `APBC-Manga.exe` and `WebView2Loader.dll` from Releases, keep them in the same
 folder and run the exe. Nothing else is needed on Windows 10 and 11; if the WebView2
 runtime is missing, the app opens Microsoft's download page.
 
@@ -124,17 +141,17 @@ cargo run --release -p apbc-core --example devserver -- dist 5180 path/to/chapte
 
 | Path | Contents |
 |---|---|
-| `src/` | UI in plain TypeScript, no framework. `reader.ts` reading modes, `layout.ts` page maths, `render.worker.ts` GPU scaling, `ocrtext.ts` turning OCR fragments into sentences, `panel.ts` settings |
+| `src/` | UI in plain TypeScript, no framework. `reader.ts` reading modes, `layout.ts` page maths, `render.worker.ts` GPU scaling, `ocrtext.ts` turning OCR fragments into sentences, `panel.ts` settings, `phrase.ts` the recognized phrase, `notebook.ts` and `words.ts` saved words |
 | `core/` | Rust core with no UI: `book.rs` archives and folders, `shelf.rs` folder browsing, `ocr/builtin.rs` built-in OCR, `ocr/screenai.rs` Screen AI helper process |
 | `core/models/` | ONNX models for the built-in OCR |
-| `src-tauri/` | The Tauri app: commands, the `manga://` page protocol, and the translation sidebar and window (`translator.rs`; the sidebar frame is `src/dock.ts`) |
+| `src-tauri/` | The Tauri app: commands, the `manga://` page protocol, and the translation sidebar and window (`translator.rs`, with `translator.js` running inside the Google page; the sidebar frame is `src/dock.ts`) |
 | `vendor/unrar_sys/` | UnRAR bindings with a small cross-compilation patch |
 | `tests/` | Node tests for the pure TypeScript modules |
 
 ## Privacy
 
 Pages never leave the computer: OCR runs locally. Only the recognized text is sent, to
-Google Translate, when you make a selection. The Google page runs in its own window
+Google Translate, when you translate a bubble or a word. Saved words stay in the app's folder. The Google page runs in its own window
 without access to the app's files or commands.
 
 ## Credits

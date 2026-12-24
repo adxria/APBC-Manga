@@ -33,9 +33,10 @@ export async function openPdf(book: BookInfo): Promise<{ pages: PageMeta[]; sour
   return {
     pages,
     source: {
-      async draw(i) {
+      async draw(i, width) {
         const p = await doc.getPage(i + 1);
-        const { w, h } = await size(i + 1);
+        const full = await size(i + 1), k = width ? Math.min(1, width / full.w) : 1;
+        const w = Math.max(1, Math.round(full.w * k)), h = Math.max(1, Math.round(full.h * k));
         const canvas = new OffscreenCanvas(w, h);
         const ctx = canvas.getContext("2d", { alpha: false })!;
         const viewport = p.getViewport({ scale: w / p.getViewport({ scale: 1 }).width });

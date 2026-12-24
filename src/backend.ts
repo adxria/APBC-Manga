@@ -27,6 +27,8 @@ export interface TranslateRequest {
   /** Selection in CSS pixels of the reader window. */
   rect: { x: number; y: number; w: number; h: number };
   width: number; height: number; dark: boolean;
+  /** The dictionary entry of a word instead of its translation. */
+  dictionary: boolean;
   /** Sidebar area in CSS pixels of the window. */
   area?: { x: number; y: number; w: number; h: number };
 }
@@ -43,6 +45,9 @@ export const api = {
   loadState: (name: string) => call<string | null>("load_state", { name }),
   saveState: (name: string, json: string) => call<void>("save_state", { name, json }),
   saveCover: (key: string, data: Uint8Array) => call<void>("save_cover", { key, data: Array.from(data) }),
+  removeCover: (key: string) => call<void>("remove_cover", { key }),
+  /** Writes a new text file to Downloads and returns its path. */
+  exportWords: (text: string) => call<string>("export_words", { text }),
   /** Which of these files and folders are still there. */
   exists: (paths: string[]) => call<boolean[]>("exists", { paths }),
   /** Shows the file or folder selected in Explorer. */

@@ -15,13 +15,13 @@ use std::sync::{
 };
 use tauri::{
     utils::config::Color, webview::NewWindowResponse, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize,
-    Theme, Url, Webview, WebviewBuilder, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Theme, Webview, WebviewBuilder, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 pub const POPUP: &str = "translator";
 pub const DOCK: &str = "translator-dock";
-/// Pages "navigate" here to talk to us; the navigation is always cancelled.
-const SIGNAL: &str = "apbcmanga.invalid";
+/// A page title that starts like this is a message for us (see translator.js).
+const SIGNAL: &str = "apbc:";
 
 #[derive(Default)]
 pub struct Translator {
@@ -57,117 +57,12 @@ pub struct Request {
     /// Sidebar area, in CSS pixels of the reader window.
     area: Option<Rect>,
     dark: bool,
+    /// Open the dictionary entry of a single word instead of its translation.
+    dictionary: bool,
 }
 
 /// Runs inside the Google page.
-const SCRIPT: &str = r#"(() => {
-  if (window.top !== window) return;
-  addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.preventDefault(); location.href = "https://apbcmanga.invalid/"; return; }
-    // Keys pressed here belong to the reader, unless the user is typing into the page.
-    const t = e.target;
-    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-    if (/^(Control|Shift|Alt|Meta)/.test(e.code) || !e.code || e.code === "Tab" || e.ctrlKey || e.metaKey) return; // Ctrl+C etc. stay with the page
-    if ((e.code === "Space" || e.code === "Enter") && t && t.closest && t.closest("button, a, [role=button], [role=tab]")) return;
-    const combo = (e.ctrlKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.shiftKey ? "Shift+" : "") + e.code;
-    e.preventDefault();
-    location.href = "https://apbcmanga.invalid/key/" + encodeURIComponent(combo);
-  }, true);
-
-  // Dark theme, a very small cousin of Dark Reader. The window first asks the page for its own
-  // dark scheme (prefers-color-scheme). If the page still has a light background, the whole page
-  // is inverted with one filter and pictures are inverted back, as Dark Reader's "filter" mode does.
-  const KEY = "apbc-dark";
-  const store = (v) => { try { return v === undefined ? sessionStorage.getItem(KEY) : sessionStorage.setItem(KEY, v); } catch { return null; } };
-  const want = () => (store() ?? "__APBC_DARK__") === "1";
-  const FILTER = "html { filter: invert(1) hue-rotate(180deg) contrast(.82) !important; background: #fff !important }" +
-    " img, video, picture, canvas, [style*='background-image'] { filter: invert(1) hue-rotate(180deg) !important }";
-  let filter = null;
-  const light = () => {
-    for (const el of [document.body, document.documentElement]) {
-      const c = el && getComputedStyle(el).backgroundColor.match(/[\d.]+/g);
-      if (c && (c[3] === undefined || +c[3] > 0.1)) return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 128;
-    }
-    return true; // nothing painted yet: the default canvas is white
-  };
-  const theme = () => {
-    // Before the body exists a page with its own dark scheme cannot be told apart: wait for it.
-    const on = want() && (document.body || !matchMedia("(prefers-color-scheme: dark)").matches) && light();
-    const root = document.head || document.documentElement;
-    if (on && !filter && root) {
-      const el = document.createElement("style");
-      el.textContent = FILTER;
-      root.append(el);
-      filter = el;
-    } else if (!on && filter) {
-      filter.remove();
-      filter = null;
-    }
-  };
-  window.__apbcDark = (v) => {
-    store(v ? "1" : "0");
-    theme();
-  };
-  theme();
-  if (!document.documentElement) new MutationObserver((_, o) => document.documentElement && (o.disconnect(), theme())).observe(document, { childList: true });
-  document.addEventListener("DOMContentLoaded", theme);
-  addEventListener("load", theme);
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
-  for (const t of [300, 1000, 2500]) setTimeout(theme, t);
-
-  if (location.host !== "translate.google.com") return;
-
-  // In the floating window: a button that puts the translation back into the sidebar.
-  if ("__APBC_KIND__" === "popup") {
-    const add = () => {
-      if (!document.body || document.getElementById("apbc-dock")) return;
-      const b = document.createElement("button");
-      b.id = "apbc-dock";
-      b.textContent = "⇤ Sidebar";
-      b.title = "Move the translation into the sidebar (T)";
-      b.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:2147483647;font:12px/1 system-ui,sans-serif;" +
-        "padding:6px 9px;border-radius:6px;border:1px solid #8886;background:#fff;color:#1a73e8;cursor:pointer;opacity:.85";
-      b.onclick = () => (location.href = "https://apbcmanga.invalid/dock");
-      document.body.append(b);
-    };
-    document.addEventListener("DOMContentLoaded", add);
-    setTimeout(add, 1500);
-  }
-  // Leave only the languages, the text and the translation.
-  try {
-    const css = new CSSStyleSheet();
-    css.replaceSync("header, [role=banner], nav { display: none !important }");
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, css];
-  } catch {}
-  // Hiding the header leaves its empty space: lift the page up to the row of languages.
-  // Found by the swap button (its label carries the shortcut in every language), not by class names.
-  const fit = () => {
-    const swap = [...document.querySelectorAll("button[aria-label]")].find((b) => /Ctrl\+Shift\+S/i.test(b.getAttribute("aria-label")));
-    const anchor = swap || document.querySelector("textarea");
-    if (!anchor || !document.body) return;
-    document.body.style.marginTop = "0px";
-    const top = anchor.getBoundingClientRect().top + scrollY - (swap ? 10 : 60);
-    if (top > 4 && top < 400) document.body.style.marginTop = -Math.round(top) + "px";
-  };
-  addEventListener("resize", () => requestAnimationFrame(fit));
-  addEventListener("load", fit);
-  for (const t of [100, 400, 1000, 2500]) setTimeout(fit, t);
-  const squash = (s) => (s || "").replace(/\s+/g, " ").trim();
-  let turn = 0;
-  window.__apbc = (text, url) => {
-    const mine = ++turn, want = new URL(url).searchParams, now = new URL(location.href).searchParams;
-    const box = document.querySelector("textarea");
-    if (!box || want.get("sl") !== now.get("sl") || want.get("tl") !== now.get("tl")) return location.replace(url);
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, text);
-    box.dispatchEvent(new Event("input", { bubbles: true }));
-    fit();
-    scrollTo(0, 0);
-    // The page reflects accepted text in its address; if it did not, open it the long way.
-    setTimeout(() => {
-      if (mine === turn && squash(new URL(location.href).searchParams.get("text")) !== squash(text)) location.replace(url);
-    }, 1200);
-  };
-})()"#;
+const SCRIPT: &str = include_str!("translator.js");
 
 fn script(dark: bool, kind: &str) -> String {
     SCRIPT.replace("__APBC_DARK__", if dark { "1" } else { "0" }).replace("__APBC_KIND__", kind)
@@ -182,8 +77,9 @@ fn encode(s: &str) -> String {
         .collect()
 }
 
-fn address(from: &str, to: &str, text: &str) -> String {
-    format!("https://translate.google.com/?sl={}&tl={}&text={}&op=translate", encode(from), encode(to), encode(text))
+fn address(from: &str, to: &str, text: &str, dictionary: bool) -> String {
+    let page = if dictionary { "details" } else { "" };
+    format!("https://translate.google.com/{page}?sl={}&tl={}&text={}&op=translate", encode(from), encode(to), encode(text))
 }
 
 /// Shown while the page loads, so that there is no white flash in the dark theme.
@@ -203,22 +99,24 @@ fn theme(dark: bool) -> Theme {
     }
 }
 
-/// What the pages ask for by navigating to SIGNAL.
-fn signal(app: &AppHandle, u: &Url) -> bool {
-    if u.host_str() != Some(SIGNAL) {
-        return true;
-    }
-    match u.path() {
-        "/dock" => {
+/// What the pages tell us through their title: `apbc:[number, "what", …]`.
+fn signal(app: &AppHandle, title: &str) {
+    let Some(v) = title.strip_prefix(SIGNAL).and_then(|j| serde_json::from_str::<Vec<serde_json::Value>>(j).ok()) else { return };
+    let part = |i: usize| v.get(i).and_then(|x| x.as_str()).unwrap_or_default();
+    match part(1) {
+        "dock" => {
             let _ = app.emit_to("main", "translator-dock", ());
         }
-        p if p.starts_with("/key/") => {
+        "key" => {
             focus_reader(app);
-            let _ = app.emit_to("main", "remote-key", apbc_core::book::unpercent(&p[5..]));
+            let _ = app.emit_to("main", "remote-key", part(2));
         }
-        _ => closed_by_user(app),
+        "said" => {
+            let _ = app.emit_to("main", "translated", (part(2), part(3)));
+        }
+        "close" => closed_by_user(app),
+        _ => {}
     }
-    false
 }
 
 fn focus_reader(app: &AppHandle) {
@@ -278,7 +176,7 @@ fn popup(app: &AppHandle, url: &str, dark: bool) -> Result<(WebviewWindow, bool)
         return Ok((w, false));
     }
     let main = app.get_webview_window("main").ok_or("No main window")?;
-    let nav = app.clone();
+    let handle = app.clone();
     let w = WebviewWindowBuilder::new(app, POPUP, WebviewUrl::External(url.parse().map_err(|_| "Bad address")?))
         .title("Translation")
         .inner_size(460.0, 400.0)
@@ -291,7 +189,7 @@ fn popup(app: &AppHandle, url: &str, dark: bool) -> Result<(WebviewWindow, bool)
         .theme(Some(theme(dark)))
         .background_color(paper(dark))
         .initialization_script(script(dark, "popup"))
-        .on_navigation(move |u| signal(&nav, u))
+        .on_document_title_changed(move |_, title| signal(&handle, &title))
         .on_new_window(|u, _| {
             crate::open_url(u.as_str());
             NewWindowResponse::Deny
@@ -314,12 +212,12 @@ fn dock(app: &AppHandle, url: &str, dark: bool, a: Rect) -> Result<(Webview, boo
         return Ok((v, false));
     }
     let win = app.get_window("main").ok_or("No main window")?;
-    let nav = app.clone();
+    let handle = app.clone();
     let b = WebviewBuilder::new(DOCK, WebviewUrl::External(url.parse().map_err(|_| "Bad address")?))
         .focused(false)
         .background_color(paper(dark))
         .initialization_script(script(dark, "dock"))
-        .on_navigation(move |u| signal(&nav, u))
+        .on_document_title_changed(move |_, title| signal(&handle, &title))
         .on_new_window(|u, _| {
             crate::open_url(u.as_str());
             NewWindowResponse::Deny
@@ -369,14 +267,14 @@ fn load_js(text: &str, url: &str) -> String {
 #[tauri::command]
 pub async fn translator_warm(app: AppHandle, from: String, to: String, dark: bool) -> Result<(), String> {
     set_dark(&app, dark);
-    popup(&app, &address(&from, &to, ""), dark).map(|_| ())
+    popup(&app, &address(&from, &to, "", false), dark).map(|_| ())
 }
 
 #[tauri::command]
 pub async fn translate(app: AppHandle, r: Request) -> Result<(), String> {
     // The page itself accepts up to 5000 characters.
     let text: String = r.text.chars().take(4900).collect();
-    let url = address(&r.from, &r.to, &text);
+    let url = address(&r.from, &r.to, &text, r.dictionary);
     if r.mode == "browser" {
         crate::open_url(&url);
         return Ok(());
@@ -564,7 +462,8 @@ mod tests {
     }
     #[test]
     fn address_is_encoded() {
-        assert_eq!(address("en", "ru", "A&B?\n100%"), "https://translate.google.com/?sl=en&tl=ru&text=A%26B%3F%0A100%25&op=translate");
+        assert_eq!(address("en", "ru", "A&B?\n100%", false), "https://translate.google.com/?sl=en&tl=ru&text=A%26B%3F%0A100%25&op=translate");
+        assert_eq!(address("en", "ru", "jump", true), "https://translate.google.com/details?sl=en&tl=ru&text=jump&op=translate");
     }
     #[test]
     fn script_has_no_placeholders_left() {

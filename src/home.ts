@@ -2,9 +2,10 @@
 // library, and browsing a folder chapter by chapter.
 import { api, coverUrl, firstUrl, type Entry } from "./backend.ts";
 import { forgetWhere, history, patchItem, recall, remember, restore, setShelves, shelves, type HistoryItem } from "./settings.ts";
-import { h, icon, iconButton, message, plural, toast } from "./ui.ts";
+import { redraw, screenHeader, searchBox, type HeaderActions } from "./header.ts";
+import { ago, base, h, icon, iconButton, message, parent, plural, toast, toWebp } from "./ui.ts";
 
-export interface HomeActions { open(path: string): void; pickFile(): void; pickFolder(): void; settings(): void }
+export interface HomeActions extends HeaderActions { open(path: string): void; pickFile(): void; pickFolder(): void }
 
 /** Books read in one folder: chapters of a series, or a single book on its own. */
 interface Series { folder: string; name: string; items: HistoryItem[]; latest: HistoryItem }
@@ -23,18 +24,7 @@ export class Home {
   private missing = new Set<string>();
   private checking = 0;
 
-  constructor(private act: HomeActions) {
-    // Ctrl+F or / searches the library. Caught first, so that F does not also go full screen.
-    window.addEventListener("keydown", (e) => {
-      if (this.el.hidden || this.dir || !((e.ctrlKey && !e.altKey && e.code === "KeyF") || (e.key === "/" && !(e.target as Element).matches("input")))) return;
-      const s = this.el.querySelector<HTMLInputElement>(".search input");
-      if (!s) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      s.focus();
-      s.select();
-    }, true);
-  }
+  constructor(private act: HomeActions) {}
 
   // ---------------------------------------------------------- folder view
 
@@ -103,6 +93,13 @@ export class Home {
   // ---------------------------------------------------------- library view
 
   recent() {
+    this.paint();
+    void this.check();
+  }
+  private paint() {
+    redraw(this.el, () => this.draw());
+  }
+  private draw() {
     this.dir = "";
     this.trail = [];
     const searching = this.query.trim() !== "";
@@ -111,37 +108,23 @@ export class Home {
     const series = this.series();
     const missing = history.filter((x) => this.missing.has(x.path));
 
-    const search = h("input", {
-      type: "search", placeholder: "Search the library", "aria-label": "Search the library", value: this.query,
-      oninput: () => {
-        this.query = search.value;
-        this.recent();
-        const s = this.el.querySelector<HTMLInputElement>(".search input");
-        s?.focus();
-        s?.setSelectionRange(s.value.length, s.value.length);
-      },
-    });
-    const keepScroll = this.el.scrollTop;
     this.el.replaceChildren(
-      h("header", { class: "lib-head top-head" },
-        h("h1", { class: "lib-name" }, "Library"),
-        history.length ? h("label", { class: "search" }, icon("search"), search) : h("span", { class: "grow" }),
-        h("div", { class: "lib-actions" },
-          // An empty library has these buttons in its welcome already.
-          ...(history.length || shelves.length ? [
-            h("button", { class: "btn", onclick: () => this.act.pickFile() }, icon("file"), "Open file"),
-            h("button", { class: "btn", onclick: () => this.act.pickFolder() }, icon("folder"), "Open folder")] : []),
-          iconButton("settings", "Settings", () => this.act.settings()))),
+      screenHeader("library", this.act,
+        history.length ? searchBox("Search the library", this.query, (v) => ((this.query = v), this.paint())) : null,
+        // An empty library has these buttons in its welcome already.
+        ...(history.length || shelves.length ? [
+          h("button", { class: "btn", onclick: () => this.act.pickFile() }, icon("file"), "Open file"),
+          h("button", { class: "btn", onclick: () => this.act.pickFolder() }, icon("folder"), "Open folder")] : [])),
       ...(history.length || shelves.length ? [] : [this.welcome()]),
       ...(!searching && hero ? [this.hero(hero)] : []),
       ...(!searching && more.length ? [h("section", { class: "lib-section" },
         h("h2", {}, "Also reading"),
-        h("div", { class: "row" }, ...more.slice(0, 12).map((x) => this.rowItem(x))))] : []),
+        h("div", { class: "carousel" }, ...more.slice(0, 12).map((x) => this.rowItem(x))))] : []),
       ...(history.length ? [h("section", { class: "lib-section" },
         h("div", { class: "section-head" },
           h("h2", {}, searching ? `Found ${plural(series.length, "title", "titles")}` : "Read so far"),
-          segmented<Filter>("Show", { all: "All", reading: "Reading", finished: "Finished" }, this.filter, (v) => ((this.filter = v), this.recent())),
-          segmented<Sort>("Sort", { recent: "Recent", title: "A–Z" }, this.sort, (v) => ((this.sort = v), this.recent())),
+          segmented<Filter>("Show", { all: "All", reading: "Reading", finished: "Finished" }, this.filter, (v) => ((this.filter = v), this.paint())),
+          segmented<Sort>("Sort", { recent: "Recent", title: "A–Z" }, this.sort, (v) => ((this.sort = v), this.paint())),
           missing.length ? h("button", { class: "link", onclick: () => this.remove(missing, plural(missing.length, "missing book", "missing books")) }, `Remove ${plural(missing.length, "missing book", "missing books")}`) : null),
         series.length
           ? h("div", { class: "shelf" }, ...series.map((s) => this.seriesCard(s)))
@@ -150,8 +133,6 @@ export class Home {
         h("h2", {}, "Folders"),
         h("div", { class: "folders" }, ...shelves.map((f) => this.shelfItem(f))))] : []),
     );
-    this.el.scrollTop = keepScroll;
-    void this.check();
   }
 
   private welcome() {
@@ -165,22 +146,19 @@ export class Home {
   }
 
   private hero(x: HistoryItem) {
-    const folder = parent(x.path), name = base(folder);
-    const art = cover(x.path, x.title, x);
-    const backdrop = cover(x.path, "", undefined);
-    backdrop.classList.add("backdrop");
+    const folder = parent(x.path);
     return h("section", { class: "hero", "aria-label": x.done ? "Last read" : "Continue reading" },
-      backdrop,
-      h("button", { class: "hero-cover", title: x.path, "aria-label": `${x.done ? "Open" : "Continue"} ${x.title}`, onclick: () => this.act.open(x.path) }, art),
       h("div", { class: "hero-text" },
-        h("span", { class: "hero-series" }, name),
+        h("span", { class: "hero-series" }, base(folder)),
         h("h2", { class: "hero-title" }, x.title),
         h("span", { class: "mute" }, `${status(x)}, ${ago(x.ts)}`),
         bar(x, true),
         h("div", { class: "lib-actions" },
           h("button", { class: "btn primary", onclick: () => this.act.open(x.path) }, icon("play"), x.done ? "Read again" : "Continue"),
           h("button", { class: "btn", onclick: () => void this.browse(folder).catch((e) => toast(message(e))) }, "All chapters"),
-          this.moreButton(() => this.bookMenu(x.path, x), x.title))));
+          this.moreButton(() => this.bookMenu(x.path, x), x.title))),
+      // The same as the button above, for the mouse.
+      h("div", { class: "hero-art", "aria-hidden": "true", title: x.path, onclick: () => this.act.open(x.path) }, heroArt(x)));
   }
 
   private rowItem(x: HistoryItem) {
@@ -245,8 +223,8 @@ export class Home {
   private series(): Series[] {
     const groups = new Map<string, HistoryItem[]>();
     for (const x of history) {
-      const f = parent(x.path);
-      groups.set(f, [...(groups.get(f) ?? []), x]);
+      const f = parent(x.path), group = groups.get(f);
+      group ? group.push(x) : groups.set(f, [x]);
     }
     const q = this.query.trim().toLowerCase();
     let list = [...groups].map(([folder, items]) => ({ folder, name: base(folder), items, latest: items[0] }));
@@ -314,7 +292,7 @@ export class Home {
     if (missing.size === this.missing.size && [...missing].every((p) => this.missing.has(p))) return;
     this.missing = missing;
     const focus = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-path]")?.dataset.path;
-    this.recent();
+    this.paint();
     if (focus) this.el.querySelector<HTMLElement>(`[data-path="${CSS.escape(focus)}"] .card-open`)?.focus();
   }
 
@@ -361,24 +339,9 @@ export class Home {
 
 // ------------------------------------------------------------ small helpers
 
-const base = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
-const parent = (p: string) => p.replace(/[\\/]+$/, "").replace(/[\\/][^\\/]*$/, "");
-
 function status(x: HistoryItem) {
   if (x.done) return "Finished";
   return x.page === 0 ? `Started, ${plural(x.total, "page", "pages")}` : `Page ${x.page + 1} of ${x.total}`;
-}
-
-function ago(ts: number) {
-  const m = Math.round((Date.now() - ts) / 60000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m} min ago`;
-  const hours = Math.round(m / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const d = Math.round(hours / 24);
-  if (d === 1) return "yesterday";
-  if (d < 7) return `${d} days ago`;
-  return new Date(ts).toLocaleDateString(undefined, { day: "numeric", month: "short", year: d > 300 ? "numeric" : undefined });
 }
 
 function folderSummary(list: Entry[], books: Entry[]) {
@@ -465,10 +428,7 @@ const COVER_W = 320;
 
 export async function makeCover(bmp: ImageBitmapSource): Promise<Uint8Array> {
   const b = await createImageBitmap(bmp, { resizeWidth: COVER_W, resizeQuality: "high" });
-  const c = new OffscreenCanvas(b.width, Math.min(b.height, COVER_W * 1.6));
-  c.getContext("2d")!.drawImage(b, 0, 0);
-  b.close();
-  return new Uint8Array(await (await c.convertToBlob({ type: "image/webp", quality: 0.82 })).arrayBuffer());
+  return toWebp(b, 0.82, Math.min(b.height, COVER_W * 1.6));
 }
 
 let jobs = Promise.resolve();
@@ -493,6 +453,13 @@ const near = new IntersectionObserver((list) => {
     img.src = coverUrl(path);
   }
 }, { rootMargin: "300px" });
+
+/** The cover in full size; the small saved one fills the time until it is read from the file. */
+function heroArt(x: HistoryItem) {
+  const art = cover(x.path, x.title), big = h("img", { alt: "", onload: () => art.append(big) });
+  big.src = firstUrl(x.path);
+  return art;
+}
 
 /** `stack`: a series of several chapters is drawn as a pile of volumes. */
 function cover(path: string, name: string, x?: HistoryItem, stack = false) {

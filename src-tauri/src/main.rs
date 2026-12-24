@@ -3,7 +3,7 @@
 //! Opening files and OCR live in `core`, which knows nothing about windows.
 mod translator;
 
-use apbc_core::{book, ocr, shelf, store::Store};
+use apbc_core::{book, ocr, shelf, store::{save_new, Store}};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -105,7 +105,7 @@ fn reveal(path: String) -> Res<()> {
 // ---------------------------------------------------------------- small files
 
 #[tauri::command]
-fn load_state(name: String, app: State<App>) -> Option<String> {
+fn load_state(name: String, app: State<App>) -> Res<Option<String>> {
     app.store.load(&name)
 }
 #[tauri::command]
@@ -115,6 +115,15 @@ fn save_state(name: String, json: String, app: State<App>) -> Res<()> {
 #[tauri::command]
 fn save_cover(key: String, data: Vec<u8>, app: State<App>) -> Res<()> {
     app.store.save_cover(&key, &data)
+}
+#[tauri::command]
+fn remove_cover(key: String, app: State<App>) {
+    app.store.remove_cover(&key)
+}
+/// The saved words as a text file in Downloads.
+#[tauri::command]
+fn export_words(text: String, app: AppHandle) -> Res<PathBuf> {
+    save_new(&app.path().download_dir().map_err(|e| e.to_string())?, "APBC Manga words", "txt", text.as_bytes())
 }
 
 /// Page images: manga://localhost/<book>/<page>, .../cover/<path>, .../first/<path>.
@@ -338,12 +347,12 @@ fn main() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
-            startup_path, inspect, open_book, close_book, book_sizes, read_range, list_dir, siblings, exists, reveal, load_state, save_state, save_cover,
+            startup_path, inspect, open_book, close_book, book_sizes, read_range, list_dir, siblings, exists, reveal, load_state, save_state, save_cover, remove_cover, export_words,
             ocr, ocr_status, ocr_warm, screenai_download, translator::translate, translator::translator_warm, translator::translator_hide, translator::translator_area
         ])
         .run(tauri::generate_context!());
     if let Err(e) = app {
-        alert(&format!("APBCmanga failed to start: {e}"));
+        alert(&format!("APBC Manga failed to start: {e}"));
     }
 }
 
@@ -364,7 +373,7 @@ fn no_context_menu(w: &tauri::WebviewWindow) {
 
 #[cfg(windows)]
 fn no_webview() {
-    alert("APBCmanga needs the free Windows component WebView2. Microsoft's download page will open now: install it and start APBCmanga again.");
+    alert("APBC Manga needs the free Windows component WebView2. Microsoft's download page will open now: install it and start APBC Manga again.");
     open_url("https://go.microsoft.com/fwlink/p/?LinkId=2124703");
 }
 
@@ -376,7 +385,7 @@ fn alert(_text: &str) {
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION};
-        MessageBoxW(std::ptr::null_mut(), wide(_text).as_ptr(), wide("APBCmanga").as_ptr(), MB_ICONINFORMATION);
+        MessageBoxW(std::ptr::null_mut(), wide(_text).as_ptr(), wide("APBC Manga").as_ptr(), MB_ICONINFORMATION);
     }
     #[cfg(not(windows))]
     eprintln!("{_text}");

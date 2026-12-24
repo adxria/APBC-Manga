@@ -1,4 +1,4 @@
-// Choosing an area with the mouse. After that the outline stays on the page it was drawn on,
+// Choosing a bubble with a click, or an area by drawing around it. After that the outline stays on the page it was drawn on,
 // following it through scrolling, zooming and window resizing.
 import { moveRect, type Rect } from "./layout.ts";
 import { h } from "./ui.ts";
@@ -15,10 +15,12 @@ export class Selector {
   private to = { x: 0, y: 0 };
   private grip = { x: 0, y: 0 };
   private anchor?: Anchor;
+  /** The selection in window coordinates, as it was when it was made. */
+  private made: Rect = { x: 0, y: 0, w: 1, h: 1 };
   private raf = 0;
   active = false;
 
-  constructor(private host: HTMLElement, private done: (r: Rect) => void) {
+  constructor(private host: HTMLElement, private done: (r: Rect) => void, private poked: (p: { x: number; y: number }) => void) {
     this.el.append(this.box);
     this.el.addEventListener("pointerdown", (e) => {
       if (e.button === 0 || e.button === 2) this.begin(e);
@@ -39,7 +41,6 @@ export class Selector {
   begin(e: PointerEvent) {
     if (!this.active) this.arm();
     e.preventDefault();
-    const button = e.button;
     this.from = { x: e.clientX, y: e.clientY };
     this.to = { ...this.from };
     this.grip = { x: 0, y: 0 };
@@ -67,16 +68,14 @@ export class Selector {
       this.el.classList.remove("carrying");
       if (!this.from) return; // cancelled with Esc
       if (u) this.aim(u, last);
-      const r = this.rect();
+      const r = this.rect(), p = this.from;
       this.from = undefined;
-      const ok = u?.type !== "pointercancel";
-      // A right click without dragging works like the key: the next left drag selects.
-      if (ok && button === 2 && r.w < 8 && r.h < 8) return this.arm();
-      if (!ok || r.w < 8 || r.h < 8) return this.clear();
+      const click = !!u && r.w < 8 && r.h < 8;
+      if (u?.type === "pointercancel" || (!click && (r.w < 8 || r.h < 8))) return this.clear();
       this.active = false;
-      this.el.className = "sel busy";
-      this.pin(r);
-      this.done(r);
+      this.el.className = click ? "sel busy poke" : "sel busy";
+      this.pin(click ? { x: p.x - 18, y: p.y - 18, w: 36, h: 36 } : r);
+      click ? this.poked(p) : this.done(r);
     };
     const up = (u: PointerEvent) => end(u);
     const lost = () => end(null);
@@ -122,6 +121,7 @@ export class Selector {
       const area = Math.max(0, Math.min(r.x + r.w, b.right) - Math.max(r.x, b.left)) * Math.max(0, Math.min(r.y + r.h, b.bottom) - Math.max(r.y, b.top));
       if (area > (best?.area ?? 0)) best = { el, area };
     }
+    this.made = r;
     if (!best) return (this.anchor = undefined);
     const b = best.el.getBoundingClientRect();
     this.anchor = { key: best.el.dataset.key!, x: (r.x - b.left) / b.width, y: (r.y - b.top) / b.height, w: r.w / b.width, h: r.h / b.height };
@@ -146,9 +146,18 @@ export class Selector {
     };
     this.raf = requestAnimationFrame(tick);
   }
-  /** Reading finished: leave a thin outline so it is clear what the translation belongs to. */
-  settle() {
-    if (!this.active) this.el.className = "sel done";
+  /**
+   * Reading finished: leave a thin outline, around the bubble that was found if one was clicked.
+   * `found` is where the bubble was at the click; the page may have been scrolled or zoomed since.
+   */
+  settle(found?: Rect) {
+    const a = this.anchor, m = this.made;
+    if (this.active || !a) return;
+    if (found) {
+      const kx = a.w / m.w, ky = a.h / m.h;
+      this.anchor = { key: a.key, x: a.x + (found.x - m.x) * kx, y: a.y + (found.y - m.y) * ky, w: found.w * kx, h: found.h * ky };
+    }
+    this.el.className = "sel done";
   }
   clear() {
     cancelAnimationFrame(this.raf);

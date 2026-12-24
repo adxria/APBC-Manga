@@ -9,6 +9,8 @@ import { h, iconButton } from "./ui.ts";
 export class Dock {
   readonly el = h("aside", { class: "dock", hidden: true, "aria-label": "Translation" });
   private body = h("div", { class: "dock-body" }, h("span", { class: "mute" }, "Opening Google Translate…"));
+  /** The recognized phrase goes here, above the Google page. */
+  readonly top = h("div", { class: "dock-top" });
   private grip = h("div", { class: "dock-grip", role: "separator", "aria-orientation": "vertical", title: "Drag to resize" });
   open = false;
   private raf = 0;
@@ -19,7 +21,7 @@ export class Dock {
         h("span", { class: "dock-title" }, "Translation"),
         iconButton("popout", "Open in a separate window", () => act.popOut()),
         iconButton("close", "Close (Esc)", () => act.close())),
-      this.body, this.grip);
+      this.top, this.body, this.grip);
     // A sidebar on the right moves when the window or the reading area changes width while its
     // own size stays the same, so the area is watched as well as the frame.
     const watch = new ResizeObserver(() => this.sync());

@@ -37,6 +37,7 @@ export class Reader {
   private zoomTimer = 0;
   private glide = { el: null as HTMLElement | null, x: 0, y: 0, raf: 0 };
   private restoring = false;
+  private ended = false;
 
   constructor(private on: ReaderEvents) {
     this.el.className = "reader";
@@ -107,10 +108,14 @@ export class Reader {
     const n = f.map((s) => s.page + 1);
     return n.length > 1 ? `${n[0]}–${n[n.length - 1]}` : `${n[0]}`;
   }
+  /** Pages run right to left; a strip has no direction. */
+  get rtl() {
+    return !this.isStrip && this.view.dir === "rtl";
+  }
   get atEnd() {
     if (!this.isStrip) return this.frame >= this.frames.length - 1;
-    const e = this.strip?.el;
-    return !!e && e.scrollTop + e.clientHeight >= e.scrollHeight - 4;
+    const s = this.strip, last = s?.rects[s.rects.length - 1];
+    return !!last && s.el.scrollTop + s.el.clientHeight >= last.y + last.h - 4;
   }
 
   goto(page: number, animate = false) {
@@ -459,8 +464,10 @@ export class Reader {
     }
     this.renderer.prefetch([to + 1, to + 2].filter((i) => i < this.pages.length));
     const page = this.atEnd ? this.pages.length - 1 : boxAt(s.rects, y + H * 0.4);
-    if (page !== this.at.page) {
+    // The end of a tall last page comes long after its beginning, and is news too.
+    if (page !== this.at.page || this.atEnd !== this.ended) {
       this.at = { page, part: 0 };
+      this.ended = this.atEnd;
       this.on.moved();
     }
   }
@@ -619,9 +626,19 @@ export class Reader {
 
   // ---------------------------------------------------------- selection for OCR
 
+  /** The part of a page around a point that most likely holds the whole bubble; null outside the pages. */
+  around(p: { x: number; y: number }, k = 1): Rect | null {
+    const b = this.boxes().map((x) => x.el.getBoundingClientRect()).find((r) => inside(r, p));
+    if (!b) return null;
+    const half = Math.min(b.width, b.height * 0.72) * 0.28 * k;
+    const x = Math.max(b.left, p.x - half), y = Math.max(b.top, p.y - half);
+    return { x, y, w: Math.min(b.right, p.x + half) - x, h: Math.min(b.bottom, p.y + half) - y };
+  }
+  private boxes() {
+    return this.isStrip ? [...(this.strip?.boxes.values() ?? [])] : (this.stages.get(this.frame)?.boxes ?? []);
+  }
   cropParts(sel: Rect): CropPart[] {
-    const boxes = this.isStrip ? [...(this.strip?.boxes.values() ?? [])] : (this.stages.get(this.frame)?.boxes ?? []);
-    return boxes.map((b) => b.cropPart(sel)).filter((p) => p !== null);
+    return this.boxes().map((b) => b.cropPart(sel)).filter((p) => p !== null);
   }
 }
 

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { DEFAULT_KEYS, findAction, yieldKeys } from "../src/keys.ts";
 import { boxAt, buildFrames, fitFrame, layoutStrip, looksLikeStrip, moveRect, sliceRegion } from "../src/layout.ts";
-import { assemble, sentenceCase } from "../src/ocrtext.ts";
+import { assemble, bubbleAt, sentenceCase, words } from "../src/ocrtext.ts";
 
 const P = { w: 1000, h: 1500 }, WIDE = { w: 2000, h: 1500 };
 const ids = (f: ReturnType<typeof buildFrames>) => f.map((x) => x.map((s) => s.page + (s.part ? "abc"[s.part - 1] : "")).join("+"));
@@ -54,16 +55,39 @@ test("lines of a bubble become one sentence in normal case", () => {
   assert.equal(assemble([line("I'LL STOP EVERY-", 100, 20), line("THING, KENJI-", 100, 55), line("KUN. 1'M SURE…", 100, 90)], T), "I'll stop everything, Kenji-kun. I'm sure...");
 });
 test("fragments of one line join, two bubbles follow manga order", () => {
-  assert.equal(assemble([line("YOU!", 190, 20, 60), line("HEY", 120, 21, 60)], T), "Hey you!");
+  assert.equal(assemble([line("YOU!", 175, 20, 60), line("HEY", 120, 21, 60)], T), "Hey you!");
+  // A name tag beside the bubble, with a gap as narrow as a space.
+  assert.equal(assemble([line("YOU ARE HERE", 200, 20, 120), line("WITH US.", 200, 55, 90), line("KITA", 125, 55, 40)], T), "You are here with us.\nKita");
   const two = [line("SECOND BUBBLE", 100, 30), line("FIRST BUBBLE", 600, 25)];
   assert.equal(assemble(two, T), "First bubble\nSecond bubble");
   assert.equal(assemble(two, { ...T, dir: "ltr" }), "Second bubble\nFirst bubble");
 });
 test("tilted text keeps its line order", () => {
   const a = 0.25, rot = (t: string, x: number, y: number) => line(t, x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a), 200, 30, a);
-  const f = [rot("THAT POWER...", 0, 0), rot("IT", 120, 2), rot("CAN'T BE", 10, 34), rot("HUMAN!", 5, 68)];
+  const f = [rot("THAT POWER...", 0, 0), rot("IT", 113, 2), rot("CAN'T BE", 10, 34), rot("HUMAN!", 5, 68)];
   f[1].w = 30;
   assert.equal(assemble(f, T), "That power... It can't be human!");
+});
+test("a click finds the bubble under it or right next to it", () => {
+  const page = [line("GET OUT", 150, 40), line("OF HERE!", 150, 75), line("NO WAY.", 700, 60), line("KENJI", 150, 600)];
+  const hit = bubbleAt(page, { x: 140, y: 60 }, T)!;
+  assert.equal(hit.text, "Get out of here!");
+  assert.deepEqual(hit.box, { x: 50, y: 25, w: 200, h: 65 });
+  assert.equal(bubbleAt(page, { x: 700, y: 110 }, T)!.text, "No way.");
+  assert.equal(bubbleAt(page, { x: 420, y: 330 }, T), null);
+  assert.equal(bubbleAt([], { x: 0, y: 0 }, T), null);
+});
+test("a tilted bubble is found and its box covers it", () => {
+  const a = 0.3, rot = (t: string, x: number, y: number) => line(t, 500 + x * Math.cos(a) - y * Math.sin(a), 500 + x * Math.sin(a) + y * Math.cos(a), 200, 30, a);
+  const hit = bubbleAt([rot("RUN", 0, 0), rot("AWAY!", 0, 34)], { x: 495, y: 515 }, T)!;
+  assert.equal(hit.text, "Run away!");
+  assert.ok(hit.box.x < 420 && hit.box.x + hit.box.w > 580 && hit.box.y < 480 && hit.box.y + hit.box.h > 540);
+});
+test("a phrase is cut into words to look up", () => {
+  const w = (t: string) => words(t).flatMap((p) => p.word ?? []);
+  assert.deepEqual(w("Don't give up, Kenji-kun! It's OK."), ["don't", "give", "up", "Kenji-kun", "it's", "ok"]);
+  assert.deepEqual(w("I'm here. \"Wait\"\nWhat?"), ["I'm", "here", "wait", "what"]);
+  assert.equal(words("Hey... you!").map((p) => p.text).join(""), "Hey... you!");
 });
 test("normal case stays as it is", () => {
   assert.equal(sentenceCase("Is that Kenji?"), "Is that Kenji?");
@@ -77,4 +101,11 @@ test("moving a selection keeps its size and stays inside the reading area", () =
   assert.deepEqual(moveRect(r, -500, -500, bounds), { x: 100, y: 50, w: 120, h: 80 });
   assert.deepEqual(moveRect(r, 5000, 5000, bounds), { x: 780, y: 570, w: 120, h: 80 });
   assert.deepEqual(moveRect({ x: 0, y: 0, w: 2000, h: 10 }, 30, 0, bounds), { x: 100, y: 50, w: 2000, h: 10 });
+});
+test("a new action does not take a key the user gave to an older one", () => {
+  const { listen: _, ...old } = { ...DEFAULT_KEYS, fit: ["KeyL"] };
+  const keys = yieldKeys({ ...DEFAULT_KEYS, fit: ["KeyL"] }, old);
+  assert.equal(findAction(keys, "KeyL"), "fit");
+  assert.deepEqual(keys.listen, []);
+  assert.deepEqual(keys.next, DEFAULT_KEYS.next);
 });

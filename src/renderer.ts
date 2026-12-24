@@ -4,7 +4,8 @@ import { mangaBase, type BookInfo } from "./backend.ts";
 import { sliceRegion, type Dir, type Rect, type Slice } from "./layout.ts";
 import type { CropPart, FromWorker, TileJob, ToWorker } from "./render.worker.ts";
 
-export interface PageSource { draw(page: number): Promise<ImageBitmap> }
+/** `width`: a smaller picture is enough, if that is quicker to draw. */
+export interface PageSource { draw(page: number, width?: number): Promise<ImageBitmap> }
 type Waiter = { ok(v: never): void; no(e: Error): void };
 
 export class Renderer {
@@ -21,11 +22,7 @@ export class Renderer {
       if (m.t === "size") return this.onSize(m.page, m.w, m.h);
       if (m.t === "need") {
         const id = this.bookId;
-        const drawn = this.external ? this.external.draw(m.page) : fetch(`${mangaBase}${id}/${m.page}`).then(async (r) => {
-          if (!r.ok) throw new Error(await r.text());
-          return createImageBitmap(await r.blob());
-        });
-        drawn.then(
+        this.picture(m.page).then(
           (bitmap) => (id === this.bookId ? this.send({ t: "bitmap", page: m.page, bitmap }, [bitmap]) : bitmap.close()),
           (err) => id === this.bookId && this.send({ t: "bitmap", page: m.page, bitmap: null, error: String(err?.message ?? err) }),
         );
@@ -40,6 +37,13 @@ export class Renderer {
   }
   private send(m: ToWorker, tr: Transferable[] = []) {
     this.worker.postMessage(m, tr);
+  }
+  /** The whole page as it is in the file; a PDF page can be drawn small. */
+  async picture(page: number, width?: number): Promise<ImageBitmap> {
+    if (this.external) return this.external.draw(page, width);
+    const r = await fetch(`${mangaBase}${this.bookId}/${page}`);
+    if (!r.ok) throw new Error(await r.text());
+    return createImageBitmap(await r.blob());
   }
   setBook(b: BookInfo, external?: PageSource) {
     this.external = external;

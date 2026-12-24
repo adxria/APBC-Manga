@@ -1,5 +1,5 @@
 // Turns OCR fragments into clean sentences that Google Translate handles well. No DOM here.
-import type { Dir } from "./layout.ts";
+import type { Dir, Rect } from "./layout.ts";
 
 export interface Fragment { text: string; cx: number; cy: number; w: number; h: number; angle: number; conf: number }
 export interface TextOpts { dir: Dir; fixCaps: boolean; joinLines: boolean }
@@ -9,31 +9,75 @@ interface Line extends Box { text: string; size: number }
 
 const median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1] ?? 0;
 
-export function assemble(fragments: readonly Fragment[], o: TextOpts): string {
+/** Fragments grouped into bubbles. Shouted text is often tilted: everything is turned level first. */
+function bubbles(fragments: readonly Fragment[]) {
   const fr = fragments.filter((f) => f.text.trim());
-  if (!fr.length) return "";
-  // Shouted text is often tilted: turn everything level before sorting.
   const a = median(fr.filter((f) => f.w > f.h * 1.5).map((f) => f.angle));
   const [c, s] = Math.abs(a) > 0.03 ? [Math.cos(a), Math.sin(a)] : [1, 0];
+  const level = (x: number, y: number) => ({ x: x * c + y * s, y: y * c - x * s });
+  const back = (x: number, y: number) => ({ x: x * c - y * s, y: y * c + x * s });
   const lines = toLines(fr.map((f) => {
-    const x = f.cx * c + f.cy * s, y = f.cy * c - f.cx * s;
+    const { x, y } = level(f.cx, f.cy);
     return { text: f.text.trim(), size: f.h, x0: x - f.w / 2, x1: x + f.w / 2, y0: y - f.h / 2, y1: y + f.h / 2 };
   }));
-  return order(toBubbles(lines), o.dir)
+  return { list: toBubbles(lines), level, back };
+}
+
+export function assemble(fragments: readonly Fragment[], o: TextOpts): string {
+  return order(bubbles(fragments).list, o.dir)
     .map((b) => clean(b, o))
     .filter(Boolean)
     .join("\n");
 }
 
+/** The bubble at a point (or right next to it): its text and its box in the same pixels. */
+export function bubbleAt(fragments: readonly Fragment[], at: { x: number; y: number }, o: TextOpts): { text: string; box: Rect } | null {
+  const { list, level, back } = bubbles(fragments), p = level(at.x, at.y);
+  const away = (b: Box) => Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.y0 - p.y, 0, p.y - b.y1));
+  const b = list.sort((m, n) => away(m) - away(n))[0];
+  // A click on the white of a bubble is up to a couple of lines away from its letters.
+  if (!b || away(b) > 2.5 * Math.max(...b.lines.map((l) => l.size))) return null;
+  const text = clean(b, o);
+  const c = [back(b.x0, b.y0), back(b.x1, b.y0), back(b.x0, b.y1), back(b.x1, b.y1)];
+  const x = Math.min(...c.map((q) => q.x)), y = Math.min(...c.map((q) => q.y));
+  return text ? { text, box: { x, y, w: Math.max(...c.map((q) => q.x)) - x, h: Math.max(...c.map((q) => q.y)) - y } } : null;
+}
+
+export interface Piece { text: string; /** The form to look up; absent for spaces and punctuation. */ word?: string }
+
+/** A phrase cut into words that can be looked up and everything between them. */
+export function words(text: string): Piece[] {
+  const out: Piece[] = [];
+  let at = 0;
+  for (const m of text.matchAll(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)) {
+    if (m.index > at) out.push({ text: text.slice(at, m.index) });
+    at = m.index + m[0].length;
+    out.push({ text: m[0], word: lookup(m[0], text.slice(0, m.index)) });
+  }
+  if (at < text.length) out.push({ text: text.slice(at) });
+  return out;
+}
+/** Capitals of the first word of a sentence and of shouting mean nothing; those of names do. */
+function lookup(w: string, before: string) {
+  const starts = /(^|[.!?…\n]["'”’)]*)\s*["'“‘(]*$/.test(before);
+  if (/^I(?:['’]|$)/.test(w)) return w;
+  return starts || (w.length > 1 && w === w.toUpperCase()) ? w.toLowerCase() : w;
+}
+
 const merge = (a: Box, b: Box): Box => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
 
+/**
+ * Pieces of one line, which an engine sometimes cuts in two, touch or overlap: the boxes have a
+ * margin around the letters. Anything with a gap between is the bubble next door, a name tag or a
+ * sound effect (checked on 37 pages of a chapter anthology).
+ */
 function toLines(f: Line[]): Line[] {
   const out: Line[] = [];
   for (const q of [...f].sort((a, b) => a.x0 - b.x0)) {
     const mate = out.find((l) => {
       const overlap = Math.min(l.y1, q.y1) - Math.max(l.y0, q.y0);
       const gap = q.x0 - l.x1;
-      return overlap > 0.55 * Math.min(l.y1 - l.y0, q.y1 - q.y0) && gap < 0.9 * Math.max(l.size, q.size) && gap > -0.8 * q.size;
+      return overlap > 0.55 * Math.min(l.y1 - l.y0, q.y1 - q.y0) && Math.min(l.size, q.size) > 0.5 * Math.max(l.size, q.size) && gap < 0.1 * q.size && gap > -0.8 * q.size;
     });
     if (mate) Object.assign(mate, merge(mate, q), { text: `${mate.text} ${q.text}`, size: Math.max(mate.size, q.size) });
     else out.push({ ...q });

@@ -24,7 +24,7 @@ jobs:
       - run: npx tauri build --no-bundle
       - uses: actions/upload-artifact@v4
         with:
-          name: APBCmanga-windows-x64
+          name: APBC-Manga-windows-x64
           path: target/release/apbcmanga.exe
       # Pushing a tag such as v1.1.0 publishes a release with the program. The loader DLL is the
       # one from the first release.
@@ -34,11 +34,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir release
-          cp target/release/apbcmanga.exe release/APBCmanga.exe
+          cp target/release/apbcmanga.exe release/APBC-Manga.exe
           gh release download v1.0.0 -p WebView2Loader.dll -D release
-          gh release create "$GITHUB_REF_NAME" release/APBCmanga.exe release/WebView2Loader.dll \
-            --title "APBCmanga $GITHUB_REF_NAME" \
-            --notes "Hold Ctrl while drawing a selection to move the whole box, then let go of Ctrl to go on resizing it.
+          gh release create "$GITHUB_REF_NAME" release/APBC-Manga.exe release/WebView2Loader.dll \
+            --title "APBC Manga $GITHUB_REF_NAME" \
+            --notes "APBCmanga is now called APBC Manga. Your library and settings stay as they are.
 
-          Download APBCmanga.exe and WebView2Loader.dll, keep them in the same folder and run the exe.
+          - New look for the start screen, the reader and the settings.
+          - Click a speech bubble to translate it, no box needed. Click a word in the phrase to look it up.
+          - Save words with their sentence and a picture of the bubble, review them later, or export them to Anki.
+          - Hear a phrase read aloud, and see all pages of a book at once.
+          - Fixed: the settings sidebar no longer scrolls sideways or cuts things off. Google Translate shows without its header, and its dictionary loads fully.
+
+          Download APBC-Manga.exe and WebView2Loader.dll, keep them in the same folder and run the exe.
           Windows 10 and 11; if the WebView2 runtime is missing, the app opens Microsoft's download page."

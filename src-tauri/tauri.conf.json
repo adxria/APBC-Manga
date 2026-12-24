@@ -1,14 +1,14 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "APBCmanga",
-  "version": "1.1.0",
+  "productName": "APBC Manga",
+  "version": "1.2.0",
   "identifier": "ru.apbc.manga",
   "build": { "frontendDist": "../dist", "devUrl": "http://localhost:5173", "beforeDevCommand": "npm run dev", "beforeBuildCommand": "npm run build" },
   "app": {
     "windows": [
       {
-        "label": "main", "title": "APBCmanga", "width": 1280, "height": 860, "minWidth": 480, "minHeight": 400,
-        "center": true, "visible": false, "backgroundColor": "#17181b", "dragDropEnabled": true
+        "label": "main", "title": "APBC Manga", "width": 1280, "height": 860, "minWidth": 480, "minHeight": 400,
+        "center": true, "visible": false, "backgroundColor": "#1a1922", "dragDropEnabled": true
       }
     ],
     "security": {
